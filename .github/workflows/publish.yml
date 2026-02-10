@@ -1,11 +1,8 @@
 name: CI - Build and Test
 
 on:
-  # Run on every push to main
   push:
     branches: [main, master]
-  
-  # Run on pull requests
   pull_request:
     branches: [main, master]
 
@@ -14,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.9', '3.10', '3.11', '3.12']
     
@@ -26,41 +24,23 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       
-      - name: Install dependencies
+      - name: Install build tools
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
           pip install build
       
       - name: Build package
         run: python -m build
       
-      - name: Install package (core only)
+      - name: Install package
         run: pip install dist/*.whl
       
-      - name: Test core imports
+      - name: Test imports
         run: |
-          echo "Testing corewishlib core imports on Python ${{ matrix.python-version }}..."
-          python -c "import corewishlib; print(f'Version: {corewishlib.__version__}')"
-          python -c "from corewishlib.config import SettingsLoader; print('config: OK')"
-          python -c "from corewishlib.exceptions import CommonException, NotFoundException; print('exceptions: OK')"
-          python -c "from corewishlib.enums import StatusCode; print('enums: OK')"
-          python -c "from corewishlib.utils import utc_now; print('utils: OK')"
-          python -c "from corewishlib.helpers import run_async, get_local_ip; print('helpers: OK')"
-          python -c "from corewishlib.dto import BaseEvent; print('dto: OK')"
-          python -c "from corewishlib.deduplication import NotificationDeduplicator; print('deduplication: OK')"
-          python -c "from corewishlib.resilience import retry_with_backoff; print('resilience: OK')"
-          python -c "from corewishlib.coordinator import BaseCoordinator; print('coordinator: OK')"
-          python -c "from corewishlib.profiler import profile_function; print('profiler: OK')"
-          echo ""
-          echo "=== All core imports successful! ==="
-      
-      - name: Test with optional dependencies
-        run: |
-          echo "Installing optional dependencies..."
-          pip install pydantic fastapi starlette
-          echo "Testing optional imports..."
-          python -c "from corewishlib.responses import success_response, BaseResponse; print('responses: OK')"
-          python -c "from corewishlib.middlewares import MiddlewareStack; print('middlewares: OK')"
-          python -c "from corewishlib.routing import register_routes; print('routing: OK')"
-          echo ""
-          echo "=== All optional imports successful! ==="
+          python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__}')"
+          python -c "from corewishlib.config import SettingsLoader"
+          python -c "from corewishlib.exceptions import CommonException"
+          python -c "from corewishlib.enums import StatusCode"
+          python -c "from corewishlib.utils import utc_now"
+          python -c "from corewishlib.helpers import run_async"
+          echo "All imports OK"

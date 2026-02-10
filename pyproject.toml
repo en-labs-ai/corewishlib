@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "corewishlib"
 version = "1.0.1"
-description = "A modular Python utility library for backend microservices — config, logging, messaging, storage, database, middlewares, resilience, and more."
+description = "A modular Python utility library for backend microservices"
+readme = "README.md"
 requires-python = ">=3.9"
-license = "MIT"
+license = {text = "MIT"}
 authors = [
     {name = "CoreWish"},
 ]

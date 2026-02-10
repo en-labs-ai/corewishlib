@@ -1,12 +1,9 @@
 name: Build and Release
 
 on:
-  # Trigger when a version tag is pushed (e.g., v1.0.0)
   push:
     tags:
       - 'v*.*.*'
-  
-  # Allow manual trigger from Actions tab
   workflow_dispatch:
 
 jobs:
@@ -29,24 +26,25 @@ jobs:
         with:
           python-version: '3.11'
       
-      - name: Install build dependencies
+      - name: Install build tools
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
           pip install build
       
-      - name: Extract version from pyproject.toml
+      - name: Extract version
         id: version
         run: |
           VERSION=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Detected version: $VERSION"
+          echo "Version: $VERSION"
       
       - name: Build package
+        run: python -m build
+      
+      - name: Test package
         run: |
-          python -m build
-          echo ""
-          echo "=== Built Packages ==="
-          ls -lh dist/
+          pip install dist/*.whl
+          python -c "import corewishlib; print(f'OK: v{corewishlib.__version__}')"
       
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -66,54 +64,15 @@ jobs:
           body: |
             ## Installation
             
-            ### From GitHub Release (Recommended)
             ```bash
-            pip install https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/corewishlib-${{ steps.version.outputs.version }}-py3-none-any.whl
-            ```
-            
-            ### From Git Repository
-            ```bash
+            # From Git
             pip install git+https://github.com/${{ github.repository }}.git@${{ github.ref_name }}
-            ```
             
-            ### With extras (e.g., FastAPI support)
-            ```bash
+            # With FastAPI support
             pip install "corewishlib[fastapi] @ git+https://github.com/${{ github.repository }}.git@${{ github.ref_name }}"
-            ```
             
-            ### All optional dependencies
-            ```bash
+            # All dependencies
             pip install "corewishlib[all] @ git+https://github.com/${{ github.repository }}.git@${{ github.ref_name }}"
             ```
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # Test the built package
-  test:
-    needs: build
-    runs-on: ubuntu-latest
-    
-    steps:
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: corewishlib-${{ needs.build.outputs.version }}
-          path: dist/
-      
-      - name: Install and test package
-        run: |
-          pip install dist/*.whl
-          echo "Testing core imports..."
-          python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__} installed successfully')"
-          python -c "from corewishlib.config import SettingsLoader; print('  - config: OK')"
-          python -c "from corewishlib.exceptions import CommonException; print('  - exceptions: OK')"
-          python -c "from corewishlib.enums import StatusCode; print('  - enums: OK')"
-          python -c "from corewishlib.utils import utc_now; print('  - utils: OK')"
-          python -c "from corewishlib.helpers import run_async; print('  - helpers: OK')"
-          echo ""
-          echo "=== All tests passed! ==="

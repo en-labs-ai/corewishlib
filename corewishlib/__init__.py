@@ -6,7 +6,7 @@ database ORM, messaging (RabbitMQ/Redis), object storage (MinIO), vector DB (Mil
 middlewares, resilience patterns, service discovery, encryption, profiling, and more.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # ---------- Configuration ----------
 from corewishlib.config import SettingsLoader, get_app_settings

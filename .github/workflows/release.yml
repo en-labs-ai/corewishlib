@@ -108,12 +108,12 @@ jobs:
       - name: Install and test package
         run: |
           pip install dist/*.whl
-          echo "Testing imports..."
+          echo "Testing core imports..."
           python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__} installed successfully')"
-          python -c "from corewishlib.config import SettingsLoader; print('  - config module: OK')"
-          python -c "from corewishlib.exceptions import CommonException; print('  - exceptions module: OK')"
-          python -c "from corewishlib.responses import success_response; print('  - responses module: OK')"
-          python -c "from corewishlib.helpers import run_async; print('  - helpers module: OK')"
-          python -c "from corewishlib.enums import StatusCode; print('  - enums module: OK')"
+          python -c "from corewishlib.config import SettingsLoader; print('  - config: OK')"
+          python -c "from corewishlib.exceptions import CommonException; print('  - exceptions: OK')"
+          python -c "from corewishlib.enums import StatusCode; print('  - enums: OK')"
+          python -c "from corewishlib.utils import utc_now; print('  - utils: OK')"
+          python -c "from corewishlib.helpers import run_async; print('  - helpers: OK')"
           echo ""
           echo "=== All tests passed! ==="

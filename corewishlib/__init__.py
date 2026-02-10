@@ -27,20 +27,33 @@ from corewishlib.exceptions import (
 # ---------- Enums ----------
 from corewishlib.enums import StatusCode, ComponentStatus, ComponentErrorType
 
-# ---------- Responses ----------
-from corewishlib.responses import (
-    BaseResponse,
-    DataResponse,
-    ErrorResponse,
-    ListResponse,
-    PaginatedResponse,
-    success_response,
-    error_response,
-    paginated_response,
-)
-
 # ---------- Utils ----------
 from corewishlib.utils import utc_now, utc_now_iso, utc_timestamp
+
+# ---------- Responses (requires pydantic - optional) ----------
+# These are imported lazily to avoid requiring pydantic as a core dependency
+try:
+    from corewishlib.responses import (
+        BaseResponse,
+        DataResponse,
+        ErrorResponse,
+        ListResponse,
+        PaginatedResponse,
+        success_response,
+        error_response,
+        paginated_response,
+    )
+    _HAS_PYDANTIC = True
+except ImportError:
+    _HAS_PYDANTIC = False
+    BaseResponse = None
+    DataResponse = None
+    ErrorResponse = None
+    ListResponse = None
+    PaginatedResponse = None
+    success_response = None
+    error_response = None
+    paginated_response = None
 
 __all__ = [
     # Meta
@@ -53,9 +66,9 @@ __all__ = [
     "RateLimitException", "InternalServerException", "ServiceUnavailableException",
     # Enums
     "StatusCode", "ComponentStatus", "ComponentErrorType",
-    # Responses
-    "BaseResponse", "DataResponse", "ErrorResponse", "ListResponse",
-    "PaginatedResponse", "success_response", "error_response", "paginated_response",
     # Utils
     "utc_now", "utc_now_iso", "utc_timestamp",
+    # Responses (optional - requires pydantic)
+    "BaseResponse", "DataResponse", "ErrorResponse", "ListResponse",
+    "PaginatedResponse", "success_response", "error_response", "paginated_response",
 ]

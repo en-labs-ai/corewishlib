@@ -31,7 +31,7 @@ if (-not (Test-Path ".git")) {
 
 # Check if remote is configured
 $remotes = git remote
-if ($remotes -notcontains "origin") {
+if ($remotes -notcontains "updated-remote") {
     Write-Host ""
     Write-Host "Git remote 'origin' is not configured." -ForegroundColor Yellow
     Write-Host ""
@@ -48,7 +48,7 @@ if ($remotes -notcontains "origin") {
 }
 
 # Get remote URL
-$remoteUrl = git remote get-url origin
+$remoteUrl = git remote get-url updated-remote
 Write-Host "Remote repository: $remoteUrl" -ForegroundColor Cyan
 Write-Host ""
 
@@ -59,7 +59,7 @@ if ($response -eq "y" -or $response -eq "Y") {
     Write-Host "Pushing to GitHub..." -ForegroundColor Yellow
     
     git branch -M main
-    git push -u origin main
+    git push -u updated-remote main
     
     if ($LASTEXITCODE -eq 0) {
         Write-Host ""

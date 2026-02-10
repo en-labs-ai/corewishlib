@@ -16,12 +16,13 @@ from corewishlib.exceptions import (
     CommonException,
     ValidationException,
     AuthenticationException,
-    ForbiddenException,
+    AuthorizationException,
     NotFoundException,
+    BusinessException,
     ConflictException,
     RateLimitException,
-    InternalServerException,
     ServiceUnavailableException,
+    TimeoutException,
 )
 
 # ---------- Enums ----------
@@ -62,8 +63,8 @@ __all__ = [
     "SettingsLoader", "get_app_settings",
     # Exceptions
     "CommonException", "ValidationException", "AuthenticationException",
-    "ForbiddenException", "NotFoundException", "ConflictException",
-    "RateLimitException", "InternalServerException", "ServiceUnavailableException",
+    "AuthorizationException", "NotFoundException", "BusinessException",
+    "ConflictException", "RateLimitException", "ServiceUnavailableException", "TimeoutException",
     # Enums
     "StatusCode", "ComponentStatus", "ComponentErrorType",
     # Utils

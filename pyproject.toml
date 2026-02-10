@@ -98,8 +98,8 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/ErdalNayir/python_api_helper"
-Repository = "https://github.com/ErdalNayir/python_api_helper"
+Homepage = "https://github.com/ErdalNayir/corewishlib"
+Repository = "https://github.com/ErdalNayir/corewishlib"
 
 [tool.setuptools.packages.find]
 include = ["corewishlib*"]

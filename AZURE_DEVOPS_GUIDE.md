@@ -21,6 +21,7 @@ It will:
 - install the generated wheel
 - verify key imports
 - publish the `dist/` folder as a pipeline artifact
+- use the Python already installed on your self-hosted agent
 
 ### `azure-pipelines-release.yml`
 
@@ -33,6 +34,28 @@ It will:
 - authenticate to Azure Artifacts
 - upload the package to your Azure Artifacts Python feed
 - publish the built `dist/` folder as a pipeline artifact
+- use the Python already installed on your self-hosted agent
+
+## Self-Hosted Agent Requirement
+
+Your current pipelines use a self-hosted pool, so Azure DevOps will not download Python versions automatically unless your agent is configured for that.
+
+Because of that, the YAML files are set up to use `python` from the agent `PATH` instead of `UsePythonVersion@0`.
+
+Your self-hosted agent machine must have:
+
+- Python 3.9 or newer installed
+- `python` available on `PATH`
+- `pip` available
+
+You can verify this directly on the agent machine:
+
+```bash
+python --version
+python -m pip --version
+```
+
+If the agent only has Python 3.6 or 3.7, install Python 3.11 and restart the Azure Pipelines agent service.
 
 ## Azure DevOps Setup
 
@@ -145,6 +168,7 @@ Use a dedicated PAT with packaging read permissions only.
 - Use `azure-pipelines-release.yml` only for version tags
 - Publish only tagged versions to Azure Artifacts
 - Keep `extra-index-url = https://pypi.org/simple` so public dependencies still resolve normally
+- On self-hosted agents, prefer one known-good Python version such as `3.11` unless you intentionally manage multiple installed versions yourself
 
 ## Notes
 

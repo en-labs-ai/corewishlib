@@ -8,7 +8,6 @@ pr: none
 pool: OZVERIPoolPAT
 
 variables:
-  pythonVersion: "3.11"
   packageName: "corewishlib"
   azureFeed: "corewishlib-feed"
 
@@ -16,10 +15,10 @@ steps:
   - checkout: self
     clean: true
 
-  - task: UsePythonVersion@0
-    displayName: Use Python $(pythonVersion)
-    inputs:
-      versionSpec: "$(pythonVersion)"
+  - script: |
+      python --version
+      python -c "import sys; assert sys.version_info >= (3, 9), 'Python 3.9+ is required on the self-hosted agent'"
+    displayName: Verify agent Python
 
   - script: |
       python -m pip install --upgrade pip setuptools wheel

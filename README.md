@@ -11,6 +11,7 @@ The package is intentionally split into focused modules, so you can install only
 
 - [What Is Included](#what-is-included)
 - [Installation](#installation)
+- [Project Generator](#project-generator)
 - [Quick Start](#quick-start)
 - [Top-Level Imports](#top-level-imports)
 - [Module Documentation](#module-documentation)
@@ -25,6 +26,7 @@ The package is intentionally split into focused modules, so you can install only
 - `logging`: Loguru file logging plus optional OpenSearch shipping
 - `exceptions`: reusable application and HTTP-style exceptions
 - `responses`: Pydantic response models and helpers for API endpoints
+- `auth`: JWT management and password hashing helpers
 - `database`: SQLAlchemy engine/session helpers, base models, mixins, and repository pattern
 - `messaging.rabbitmq`: RabbitMQ publisher, consumer base class, and settings DTO
 - `messaging.redis`: Redis Sentinel helpers, Pub/Sub manager, and scan helpers
@@ -41,6 +43,7 @@ The package is intentionally split into focused modules, so you can install only
 - `deduplication`: time-window duplicate suppression
 - `utils`: UTC datetime helpers
 - `enums`: shared status and component enums
+- `project_generator`: CLI scaffold for onion-architecture FastAPI services
 
 ## Installation
 
@@ -70,9 +73,59 @@ pip install corewishlib[vectordb]
 pip install corewishlib[weaviate]
 pip install corewishlib[opensearch]
 pip install corewishlib[crypto]
+pip install corewishlib[auth]
 pip install corewishlib[consul]
+pip install corewishlib[migrations]
 pip install corewishlib[compression]
 pip install corewishlib[all]
+```
+
+## Project Generator
+
+`corewishlib` now includes a CLI scaffold generator for backend-first FastAPI services.
+
+Create a new project:
+
+```bash
+corewishlib-api create my_service
+```
+
+Create it in a custom parent directory:
+
+```bash
+corewishlib-api create my_service --output ./services
+corewishlib-api create my_service --docker --devcontainer
+```
+
+The generated template is intentionally backend-focused and excludes AI-specific code. It includes:
+
+- onion architecture with `domain`, `application`, `infrastructure`, and `api`
+- a `src`-layout project structure
+- a FastAPI app factory
+- `corewishlib` middleware stack
+- automatic route and websocket registration
+- relational DB setup with SQLAlchemy
+- JWT auth with register/login/refresh/logout/current-user endpoints
+- Alembic migrations and seed command scaffold
+- persisted refresh-session storage in the database, with optional Redis cache when Redis is enabled
+- role-based authorization helper for FastAPI endpoints
+- example domain entities, repository contracts, DTOs, and application services
+- optional integration bootstrap modules for Redis, RabbitMQ, MinIO, vector DB, Consul, and OpenSearch
+- vector DB bootstrap that supports both Milvus and Weaviate
+- optional Docker and devcontainer scaffolding
+
+Generated project shape:
+
+```text
+my_service/
+  main.py
+  pyproject.toml
+  .env.example
+  src/my_service/
+    api/
+    application/
+    domain/
+    infrastructure/
 ```
 
 ## Quick Start
@@ -362,6 +415,85 @@ def list_users():
     return paginated_response(items=users, total=2, page=1, page_size=10)
 ```
 
+### Auth
+
+Install `corewishlib[auth]`.
+
+```python
+from corewishlib.auth import JWTManager, PasswordHasher
+
+hasher = PasswordHasher()
+hashed_password = hasher.hash_password("ChangeMe123!")
+assert hasher.verify_password("ChangeMe123!", hashed_password)
+
+jwt_manager = JWTManager(
+    secret_key="development-secret",
+    issuer="my-service",
+    audience="my-clients",
+    access_token_expire_minutes=30,
+    refresh_token_expire_days=7,
+)
+
+token_pair = jwt_manager.create_token_pair(
+    subject="user-123",
+    username="user@example.com",
+    roles=["admin", "user"],
+)
+
+access_payload = jwt_manager.verify_token(token_pair.access_token, expected_type="access")
+refresh_payload = jwt_manager.verify_token(token_pair.refresh_token, expected_type="refresh")
+```
+
+The auth helpers are intentionally framework-agnostic so you can use them in FastAPI routes, background workers, or service-to-service auth flows.
+
+If you want an authorization style that feels close to .NET `[Authorize]`, install `corewishlib[fastapi]` and use the FastAPI helpers:
+
+```python
+from fastapi import APIRouter
+
+from corewishlib.auth import authorize
+
+from myapp.api.dependencies import get_current_user
+
+
+router = APIRouter()
+
+
+@router.get("/profile", dependencies=[authorize(get_current_user)])
+async def profile():
+    return {"ok": True}
+
+
+@router.get("/admin", dependencies=[authorize(get_current_user, roles=["admin"])])
+async def admin_only():
+    return {"ok": True}
+```
+
+That is the closest FastAPI equivalent to `[Authorize]` and `[Authorize(Roles = "Admin")]`.
+
+If you prefer to keep authorization attached directly to the route decorator, `authorized_route(...)` is also available:
+
+```python
+from fastapi import APIRouter
+
+from corewishlib.auth import authorized_route
+
+from myapp.api.dependencies import get_current_user
+
+
+router = APIRouter()
+
+
+@authorized_route(
+    router.get,
+    "/admin-reports",
+    current_user_dependency=get_current_user,
+    roles=["admin"],
+)
+async def admin_reports():
+    return {"ok": True}
+```
+
 ### Database
 
 Install `corewishlib[database]` or `corewishlib[postgres]` before using this module.
@@ -430,6 +562,36 @@ next_job = repo.get_next_unprocessed()
 repo.mark_processing(job_id, True)
 repo.update_status(job_id, is_finished=False, success=False, error_message="temporary error")
 retryable = repo.get_failed_for_retry()
+```
+
+#### Migrations and Seeding
+
+Install `corewishlib[migrations]` when you want Alembic helpers.
+
+```python
+from corewishlib.database import (
+    MigrationConfig,
+    SeederRegistry,
+    create_migration,
+    upgrade_database,
+    downgrade_database,
+)
+
+migration_config = MigrationConfig(
+    config_path="alembic.ini",
+    script_location="alembic",
+    db_url="sqlite:///./app.db",
+)
+
+upgrade_database(migration_config, revision="head")
+create_migration(migration_config, message="add users table", autogenerate=True)
+
+registry = SeederRegistry()
+
+def seed_users(session, **kwargs):
+    ...
+
+registry.register("users", seed_users)
 ```
 
 ### RabbitMQ Messaging
@@ -1274,8 +1436,11 @@ worst = ComponentErrorType.find_most_significant([
 | Module | Extra |
 | --- | --- |
 | `config`, `exceptions`, `helpers`, `utils`, `enums`, `deduplication`, `process`, `profiler`, `coordinator` | core install |
+| `project_generator` | core install |
+| `auth` | `auth` |
 | `responses`, `middlewares`, `routing` | `fastapi` |
 | `database` | `database` or `postgres` |
+| database migration helpers | `migrations` |
 | PostgreSQL driver support | `postgres` |
 | `messaging.rabbitmq` | `rabbitmq` |
 | `messaging.redis` | `redis` |

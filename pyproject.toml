@@ -81,6 +81,13 @@ consul = [
 compression = [
     "brotli",
 ]
+auth = [
+    "PyJWT>=2.8.0",
+]
+migrations = [
+    "alembic>=1.13.0",
+    "sqlalchemy>=2.0",
+]
 all = [
     "fastapi",
     "starlette",
@@ -96,8 +103,10 @@ all = [
     "numpy",
     "requests",
     "urllib3",
+    "PyJWT>=2.8.0",
     "pycryptodome>=3.19",
     "python-consul>=1.1.0",
+    "alembic>=1.13.0",
     "brotli",
     "tqdm",
     "uuid6",
@@ -106,6 +115,9 @@ all = [
 [project.urls]
 Homepage = "https://github.com/ErdalNayir/corewishlib"
 Repository = "https://github.com/ErdalNayir/corewishlib"
+
+[project.scripts]
+corewishlib-api = "corewishlib.project_generator.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["corewishlib*"]

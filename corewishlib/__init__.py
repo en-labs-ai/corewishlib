@@ -31,6 +31,20 @@ from corewishlib.enums import StatusCode, ComponentStatus, ComponentErrorType
 # ---------- Utils ----------
 from corewishlib.utils import utc_now, utc_now_iso, utc_timestamp
 
+# ---------- Auth (optional - requires PyJWT for JWTManager) ----------
+try:
+    from corewishlib.auth import JWTManager, PasswordHasher, TokenPair, AuthClaims, authorize, authorized_route, require_roles
+    _HAS_AUTH = True
+except ImportError:
+    _HAS_AUTH = False
+    JWTManager = None
+    PasswordHasher = None
+    TokenPair = None
+    AuthClaims = None
+    authorize = None
+    authorized_route = None
+    require_roles = None
+
 # ---------- Responses (requires pydantic - optional) ----------
 # These are imported lazily to avoid requiring pydantic as a core dependency
 try:
@@ -69,6 +83,8 @@ __all__ = [
     "StatusCode", "ComponentStatus", "ComponentErrorType",
     # Utils
     "utc_now", "utc_now_iso", "utc_timestamp",
+    # Auth (optional - requires PyJWT for JWTManager)
+    "JWTManager", "PasswordHasher", "TokenPair", "AuthClaims", "authorize", "authorized_route", "require_roles",
     # Responses (optional - requires pydantic)
     "BaseResponse", "DataResponse", "ErrorResponse", "ListResponse",
     "PaginatedResponse", "success_response", "error_response", "paginated_response",

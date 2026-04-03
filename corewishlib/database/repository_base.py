@@ -32,18 +32,32 @@ class RepositoryBase(Generic[T]):
     # -- Read --
 
     def get_by_id(self, entity_id: Any) -> Optional[T]:
-        return self.session.query(self.model_class).filter(
-            self.model_class.id == entity_id
-        ).first()
+        return self.session.get(self.model_class, entity_id)
 
-    def get_all(self) -> List[T]:
-        return self.session.query(self.model_class).all()
+    def get_all(
+        self,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        order_by: Optional[Any] = None,
+    ) -> List[T]:
+        query = self.session.query(self.model_class)
+        if order_by is not None:
+            query = query.order_by(order_by)
+        if offset > 0:
+            query = query.offset(offset)
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
 
     def filter_by(self, **kwargs: Any) -> List[T]:
         return self.session.query(self.model_class).filter_by(**kwargs).all()
 
     def first_by(self, **kwargs: Any) -> Optional[T]:
         return self.session.query(self.model_class).filter_by(**kwargs).first()
+
+    def exists(self, **kwargs: Any) -> bool:
+        """Return True when at least one row matches the given filters."""
+        return self.first_by(**kwargs) is not None
 
     def count(self, **kwargs: Any) -> int:
         if kwargs:
@@ -54,6 +68,10 @@ class RepositoryBase(Generic[T]):
         self, page: int = 1, per_page: int = 20,
         order_by: Optional[Any] = None, **filters: Any,
     ) -> List[T]:
+        if page < 1:
+            raise ValueError("page must be greater than or equal to 1")
+        if per_page < 1:
+            raise ValueError("per_page must be greater than or equal to 1")
         query = self.session.query(self.model_class)
         if filters:
             query = query.filter_by(**filters)
@@ -126,9 +144,9 @@ class RepositoryBase(Generic[T]):
         now = datetime.utcnow()
         query = self.session.query(self.model_class).filter(
             and_(
-                self.model_class.is_finished == False,
+                self.model_class.is_finished.is_(False),
                 or_(
-                    self.model_class.next_retry_at == None,
+                    self.model_class.next_retry_at.is_(None),
                     self.model_class.next_retry_at <= now,
                 ),
             )
@@ -144,8 +162,8 @@ class RepositoryBase(Generic[T]):
         return (
             self.session.query(self.model_class)
             .filter(and_(
-                self.model_class.is_finished == False,
-                self.model_class.is_success == False,
+                self.model_class.is_finished.is_(False),
+                self.model_class.is_success.is_(False),
                 self.model_class.next_retry_at <= now,
             ))
             .order_by(self.model_class.created_at)

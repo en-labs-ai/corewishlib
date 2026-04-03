@@ -3,6 +3,7 @@ Collection / dictionary utility functions.
 """
 
 from collections import OrderedDict
+from typing import Any, Callable, Iterable, List, Optional
 
 
 def split_dict(data, chunk_size):
@@ -16,6 +17,8 @@ def split_dict(data, chunk_size):
     Returns:
         List of OrderedDicts.
     """
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be greater than 0")
     items = list(data.items())
     return [
         OrderedDict(items[i:i + chunk_size])
@@ -40,4 +43,27 @@ def key_value_list_to_dict(kv_list, key_field="Key", value_field="Value"):
 
 def chunk_list(lst, chunk_size):
     """Split a list into chunks of *chunk_size*."""
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be greater than 0")
     return [lst[i:i + chunk_size] for i in range(0, len(lst), chunk_size)]
+
+
+def unique_list(items: Iterable[Any], key: Optional[Callable[[Any], Any]] = None) -> List[Any]:
+    """
+    Return items with duplicates removed while preserving the first-seen order.
+
+    Args:
+        items: Input iterable.
+        key: Optional function used to compute the uniqueness key.
+    """
+    seen = set()
+    result = []
+
+    for item in items:
+        marker = key(item) if key is not None else item
+        if marker in seen:
+            continue
+        seen.add(marker)
+        result.append(item)
+
+    return result

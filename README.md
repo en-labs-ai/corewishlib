@@ -1,113 +1,201 @@
 # corewishlib
 
-**A modular, production-ready Python utility library for backend microservices.**
+`corewishlib` is a modular Python library for backend and microservice projects. It groups together common building blocks such as settings loading, structured exceptions, FastAPI middlewares, SQLAlchemy helpers, RabbitMQ and Redis utilities, MinIO storage, Milvus vector search, resilience primitives, profiling helpers, and small operational utilities.
 
-Consolidates common patterns for configuration, logging, exceptions, database ORM, messaging (RabbitMQ/Redis), object storage (MinIO/S3), vector databases (Milvus), FastAPI middlewares, resilience patterns, service discovery, encryption, profiling, and more.
+The package is intentionally split into focused modules, so you can install only what you need and import only the pieces your service uses.
 
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
----
+## Table of Contents
 
-## 🚀 Features
+- [What Is Included](#what-is-included)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Top-Level Imports](#top-level-imports)
+- [Module Documentation](#module-documentation)
+- [Optional Dependency Map](#optional-dependency-map)
+- [Practical Notes](#practical-notes)
+- [Requirements](#requirements)
+- [License](#license)
 
-- **Configuration**: JSON settings loader with multi-path fallback and dot-notation access
-- **Logging**: Loguru-based file logging with rotation/compression + OpenSearch integration
-- **Exceptions**: Standardized exception hierarchy for HTTP errors (401, 403, 404, 409, 429, 500, 503)
-- **Responses**: Pydantic response models (BaseResponse, DataResponse, PaginatedResponse, ErrorResponse)
-- **Database**: SQLAlchemy ORM with UUID base models, mixins (timestamps, soft-delete, retry, status), and generic repository
-- **Messaging**: RabbitMQ (consumer/publisher with MassTransit support) + Redis (Sentinel, Pub/Sub, data access)
-- **Storage**: MinIO/S3 async and sync services + Milvus vector database integration
-- **Middlewares**: 7 FastAPI middlewares (auth, CORS, compression, exception handling, logging, rate limiting, health checks)
-- **Resilience**: Exponential backoff, circuit breaker, retry queue
-- **Service Discovery**: Consul integration for service lookup and KV store
-- **Encryption**: AES-CBC encryption/decryption
-- **Process Management**: Multiprocess manager, health tracker, signal handlers
-- **Profiling**: Lightweight function and request profiling
-- **Auto-Routing**: Automatic FastAPI route and WebSocket registration
-- **DTOs**: Event/response DTOs with MassTransit envelope support
-- **Helpers**: Async utils, file ops, web downloads, type converters, network utilities, collections, FPS counter
+## What Is Included
 
----
+- `config`: JSON settings loader with multi-path discovery and dotted-key access
+- `logging`: Loguru file logging plus optional OpenSearch shipping
+- `exceptions`: reusable application and HTTP-style exceptions
+- `responses`: Pydantic response models and helpers for API endpoints
+- `database`: SQLAlchemy engine/session helpers, base models, mixins, and repository pattern
+- `messaging.rabbitmq`: RabbitMQ publisher, consumer base class, and settings DTO
+- `messaging.redis`: Redis Sentinel helpers, Pub/Sub manager, and scan helpers
+- `storage`: async MinIO service, sync MinIO service, and generic vector database wrappers for Milvus and Weaviate
+- `middlewares`: FastAPI/Starlette middlewares for auth, CORS, compression, logging, health, rate limiting, and exception handling
+- `resilience`: backoff decorator, circuit breaker, and retry queue
+- `crypto`: AES encryption helper
+- `process`: multiprocessing manager and health tracker
+- `profiler`: lightweight timing and memory profiling
+- `routing`: automatic FastAPI router and websocket registration
+- `coordinator`: lifecycle base class for long-running services
+- `dto`: event, response, and MassTransit DTOs
+- `helpers`: async, file, web, conversion, network, signal, and FPS helpers
+- `deduplication`: time-window duplicate suppression
+- `utils`: UTC datetime helpers
+- `enums`: shared status and component enums
 
-## 📦 Installation
+## Installation
 
-### Core (minimal)
+### Core
+
 ```bash
 pip install corewishlib
 ```
-Includes: `loguru`, `requests`
 
-### With Optional Features
+Core install includes:
+
+- `loguru`
+- `requests`
+
+### Optional Extras
+
+Install extras only for the modules you plan to use:
+
 ```bash
-# FastAPI support
 pip install corewishlib[fastapi]
-
-# Database (SQLAlchemy)
 pip install corewishlib[database]
-
-# PostgreSQL support
 pip install corewishlib[postgres]
-
-# RabbitMQ messaging
 pip install corewishlib[rabbitmq]
-
-# Redis messaging
 pip install corewishlib[redis]
-
-# MinIO/S3 storage
 pip install corewishlib[minio]
-
-# Milvus vector database
 pip install corewishlib[vectordb]
-
-# OpenSearch logging
+pip install corewishlib[weaviate]
 pip install corewishlib[opensearch]
-
-# AES encryption
 pip install corewishlib[crypto]
-
-# Consul service discovery
 pip install corewishlib[consul]
-
-# Brotli compression
 pip install corewishlib[compression]
-
-# Everything
 pip install corewishlib[all]
 ```
 
----
+## Quick Start
 
-## 📚 Quick Start
+This example uses only the core package plus `fastapi`.
 
-### 1. Configuration
+```python
+from fastapi import FastAPI
+from loguru import logger
 
-Load application settings from JSON files with fallback paths:
+from corewishlib.config import SettingsLoader
+from corewishlib.logging import setup_logging
+from corewishlib.middlewares import MiddlewareStack
+from corewishlib.responses import success_response
+
+settings = SettingsLoader(filename="application_settings.json").load()
+
+setup_logging(service_name="example-api", level="INFO")
+
+app = FastAPI()
+
+MiddlewareStack.apply(
+    app,
+    health=True,
+    logging=True,
+    exception_handler=True,
+    cors=True,
+)
+
+@app.get("/ping")
+def ping():
+    logger.info("Ping request served")
+    return success_response(message="pong", data={"service": "example-api"})
+```
+
+## Top-Level Imports
+
+The package root exports only a subset of the library:
+
+```python
+from corewishlib import (
+    __version__,
+    SettingsLoader,
+    get_app_settings,
+    CommonException,
+    ValidationException,
+    AuthenticationException,
+    AuthorizationException,
+    NotFoundException,
+    BusinessException,
+    ConflictException,
+    RateLimitException,
+    ServiceUnavailableException,
+    TimeoutException,
+    StatusCode,
+    ComponentStatus,
+    ComponentErrorType,
+    utc_now,
+    utc_now_iso,
+    utc_timestamp,
+)
+```
+
+If `pydantic` is installed, the root package also exposes:
+
+```python
+from corewishlib import (
+    BaseResponse,
+    DataResponse,
+    ErrorResponse,
+    ListResponse,
+    PaginatedResponse,
+    success_response,
+    error_response,
+    paginated_response,
+)
+```
+
+For everything else, import from the relevant submodule.
+
+## Module Documentation
+
+### Configuration
+
+Use `SettingsLoader` when your service reads JSON configuration from a file and may need to search several directories.
 
 ```python
 from corewishlib.config import SettingsLoader, get_app_settings
 
-# Initialize settings loader
-settings = SettingsLoader(
-    default_paths=["config/settings.json", "/etc/myapp/settings.json"],
-    required=False
+loader = SettingsLoader(
+    filename="application_settings.json",
+    search_paths=["./config", "/etc/my-service"],
 )
 
-# Access with dot notation
-db_host = settings.get("database.host", "localhost")
-log_level = settings.get("logging.level", "INFO")
+settings = loader.load()
 
-# Or use the global helper
-settings = get_app_settings()
+db_host = loader.get("database.host", default="localhost")
+db_port = loader.get("database.port", default=5432)
+feature_enabled = loader.get("features.example", default=False)
+print(loader.file_path)
+
+same_settings = get_app_settings(filename="application_settings.json")
 ```
 
-**Example `settings.json`:**
+Behavior:
+
+- `load()` returns the first valid JSON file found in the search path list
+- `get("a.b.c")` walks nested dictionaries with dot notation
+- `add_search_path(path)` prepends a new directory to the search order
+- `get_app_settings(path="...")` can load a specific file directly
+- if no settings file is found, `FileNotFoundError` is raised
+
+Example `application_settings.json`:
+
 ```json
 {
   "database": {
+    "url": "postgresql+psycopg2://user:pass@localhost/appdb",
+    "pool_size": 10
+  },
+  "rabbitmq": {
     "host": "localhost",
-    "port": 5432
+    "port": 5672
   },
   "logging": {
     "level": "INFO"
@@ -115,317 +203,598 @@ settings = get_app_settings()
 }
 ```
 
----
+### Logging
 
-### 2. Logging
+#### File Logging
 
-#### File Logging with Rotation
+`setup_logging()` is the higher-level helper. It creates a rotating Loguru file sink and returns the log directory path.
+
+```python
+from corewishlib.logging import setup_logging
+from loguru import logger
+
+log_dir = setup_logging(
+    service_name="billing-service",
+    log_dir="./logs",
+    rotation="10 MB",
+    retention="30 days",
+    compression="zip",
+    level="INFO",
+)
+
+logger.info("Logging ready")
+print(log_dir)
+```
+
+`setup_file_logging()` is a simpler variant that returns the Loguru handler id:
+
 ```python
 from corewishlib.logging import setup_file_logging
 
-setup_file_logging(
-    log_dir="logs",
-    app_name="my-service",
-    rotation="500 MB",
-    retention="30 days",
-    compression="zip",
-    level="INFO"
+handler_id = setup_file_logging(
+    file_name="worker",
+    log_dir="./logs",
+    rotation="5 MB",
+    retention_days=7,
 )
-
-from loguru import logger
-logger.info("Application started")
 ```
 
-#### OpenSearch Integration
+#### OpenSearch Logging
+
+If you install `corewishlib[opensearch]`, you can batch Loguru records into OpenSearch using the bulk API.
+
 ```python
-from corewishlib.logging import OpenSearchConfig, OpenSearchHandler
 from loguru import logger
+from corewishlib.logging import (
+    OpenSearchConfig,
+    setup_opensearch_logging,
+    cleanup_opensearch_logging,
+)
 
 config = OpenSearchConfig(
-    hosts=["http://opensearch:9200"],
-    index_prefix="logs-myapp",
+    opensearch_url="https://opensearch.local:9200",
+    username="admin",
+    password="admin",
+    base_index_name="billing-logs",
+    application_name="billing-service",
+    verify_ssl=False,
     batch_size=100,
-    flush_interval=10.0
+    flush_interval=5,
 )
 
-handler = OpenSearchHandler(config)
-logger.add(handler.sink, level="INFO")
+handler = setup_opensearch_logging(config)
+
+logger.info("This log can be forwarded to OpenSearch")
+
+cleanup_opensearch_logging()
 ```
 
----
+OpenSearch notes:
 
-### 3. Exceptions & Responses
+- the handler starts a background flush thread
+- the library tries to create an index template and lifecycle policy
+- `setup_standard_logging_bridge()` is called automatically so standard `logging` output from frameworks can flow into Loguru
+- call `cleanup_opensearch_logging()` during shutdown to flush remaining records
 
-#### Raise Standardized Exceptions
+### Exceptions
+
+The library defines a shared base exception plus common HTTP-style variants.
+
 ```python
 from corewishlib.exceptions import (
-    NotFoundException,
+    CommonException,
     ValidationException,
-    AuthenticationException
+    AuthenticationException,
+    AuthorizationException,
+    NotFoundException,
+    BusinessException,
+    ConflictException,
+    RateLimitException,
+    ServiceUnavailableException,
+    TimeoutException,
 )
 
 def get_user(user_id: str):
     if not user_id:
-        raise ValidationException("User ID is required")
-    user = db.get(user_id)
-    if not user:
-        raise NotFoundException(f"User {user_id} not found")
-    return user
+        raise ValidationException("user_id is required")
+    if user_id == "blocked":
+        raise AuthorizationException("Access denied")
+    raise NotFoundException(f"User {user_id} not found")
 ```
 
-#### Return Standardized Responses
+Each custom exception includes:
+
+- `detail`
+- `status_code`
+- `error_code`
+
+That makes them a good fit for the built-in exception middleware.
+
+### Responses
+
+If you install `corewishlib[fastapi]`, the `responses` module gives you Pydantic response models plus small helper constructors.
+
+```python
+from corewishlib.responses import (
+    BaseResponse,
+    DataResponse,
+    ErrorResponse,
+    ListResponse,
+    PaginatedResponse,
+    success_response,
+    error_response,
+    paginated_response,
+)
+
+ok = success_response(message="Saved", data={"id": "123"})
+bad = error_response(message="Save failed", data={"reason": "duplicate"})
+
+items = paginated_response(
+    items=[{"id": 1}, {"id": 2}],
+    total=25,
+    page=1,
+    page_size=10,
+)
+```
+
+Important details:
+
+- `success_response()` returns `DataResponse`
+- `error_response()` also returns `DataResponse`, but with `success=False`
+- `paginated_response()` expects `items`, not `data`
+- `PaginatedResponse` contains `items`, `total`, `page`, `page_size`, and `total_pages`
+
+FastAPI example:
+
 ```python
 from fastapi import FastAPI
-from corewishlib.responses import success_response, error_response, paginated_response
+from corewishlib.responses import success_response, paginated_response
 
 app = FastAPI()
 
-@app.get("/users/{user_id}")
-def get_user(user_id: str):
-    user = {"id": user_id, "name": "John Doe"}
-    return success_response(data=user, message="User retrieved successfully")
+@app.get("/healthz")
+def healthz():
+    return success_response(message="healthy", data={"ok": True})
 
 @app.get("/users")
-def list_users(page: int = 1, per_page: int = 10):
-    users = [{"id": "1", "name": "John"}, {"id": "2", "name": "Jane"}]
-    return paginated_response(
-        data=users,
-        total=100,
-        page=page,
-        per_page=per_page
-    )
+def list_users():
+    users = [{"id": "u1"}, {"id": "u2"}]
+    return paginated_response(items=users, total=2, page=1, page_size=10)
 ```
 
-**Response structure:**
-```json
-{
-  "success": true,
-  "message": "User retrieved successfully",
-  "data": {"id": "123", "name": "John Doe"},
-  "timestamp": "2025-02-09T10:30:00Z"
-}
-```
+### Database
 
----
+Install `corewishlib[database]` or `corewishlib[postgres]` before using this module.
 
-### 4. Database (SQLAlchemy)
+#### Engine and Session Helpers
 
-#### Define Models
 ```python
-from corewishlib.database import BaseModel, TimestampMixin, SoftDeleteMixin
+from corewishlib.database import create_db_session, get_engine, Base
+
+DATABASE_URL = "postgresql+psycopg2://user:pass@localhost/appdb"
+
+engine = get_engine(DATABASE_URL, pool_size=10, max_overflow=20, echo=False)
+session = create_db_session(DATABASE_URL, base=Base, auto_create_tables=False)
+```
+
+#### Base Models and Mixins
+
+```python
 from sqlalchemy import Column, String
+from corewishlib.database import BaseModel, TimestampMixin, SoftDeleteMixin, RetryMixin, StatusMixin
 
-class User(BaseModel, TimestampMixin, SoftDeleteMixin):
-    __tablename__ = "users"
-    
-    name = Column(String(100), nullable=False)
-    email = Column(String(255), unique=True, nullable=False)
+class Job(BaseModel, TimestampMixin, SoftDeleteMixin, RetryMixin, StatusMixin):
+    __tablename__ = "jobs"
+
+    name = Column(String, nullable=False)
 ```
 
-#### Use Repository Pattern
+What the mixins add:
+
+- `BaseModel`: UUID primary key named `id` and `to_dict()`
+- `TimestampMixin`: `created_at`, `updated_at`
+- `SoftDeleteMixin`: `is_deleted`, `deleted_at`, plus `soft_delete()` and `restore()`
+- `RetryMixin`: `is_processing`, `last_retry_at`, `next_retry_at`
+- `StatusMixin`: `is_finished`, `is_success`, `error_message`
+
+#### Repository Pattern
+
 ```python
-from corewishlib.database import RepositoryBase, get_session_factory
+from corewishlib.database import RepositoryBase
 
-SessionLocal = get_session_factory("postgresql://user:pass@localhost/mydb")
+class JobRepository(RepositoryBase[Job]):
+    def __init__(self, session):
+        super().__init__(session, Job)
 
-class UserRepository(RepositoryBase):
-    def __init__(self):
-        super().__init__(User, SessionLocal())
-    
-    def find_by_email(self, email: str):
-        return self.filter_by(email=email).first()
+repo = JobRepository(session)
 
-# Usage
-repo = UserRepository()
-user = repo.create({"name": "John Doe", "email": "john@example.com"})
-all_users = repo.get_all(limit=10, offset=0)
-user = repo.get_by_id("uuid-here")
-repo.update(user.id, {"name": "Jane Doe"})
-repo.delete(user.id)  # Soft delete if mixin is used
+job = Job(name="import-catalog")
+job_id = repo.add(job)
+
+fetched = repo.get_by_id(job_id)
+all_jobs = repo.get_all()
+recent_jobs = repo.get_all(limit=10, order_by=Job.created_at.desc())
+first = repo.first_by(name="import-catalog")
+exists = repo.exists(name="import-catalog")
+count = repo.count()
+page = repo.paginate(page=1, per_page=20)
+
+updated = repo.update(job_id, name="import-pricing")
+deleted = repo.delete(job_id)
 ```
 
----
+Retry/status helpers on the repository assume your model has the relevant mixin fields:
 
-### 5. RabbitMQ Messaging
-
-#### Publisher (MassTransit-compatible)
 ```python
-from corewishlib.messaging.rabbitmq import RabbitMQPublisher, RabbitMQSettings
+next_job = repo.get_next_unprocessed()
+repo.mark_processing(job_id, True)
+repo.update_status(job_id, is_finished=False, success=False, error_message="temporary error")
+retryable = repo.get_failed_for_retry()
+```
 
-settings = RabbitMQSettings.from_dict({
-    "host": "rabbitmq",
-    "port": 5672,
-    "username": "guest",
-    "password": "guest"
-})
+### RabbitMQ Messaging
 
-publisher = RabbitMQPublisher(settings, exchange_name="events")
+Install `corewishlib[rabbitmq]`.
 
-# Publish message
-publisher.publish(
-    message={"user_id": "123", "action": "created"},
-    routing_key="user.created",
-    message_type="MyApp:UserCreated"
+#### Settings
+
+```python
+from corewishlib.messaging.rabbitmq import RabbitMQSettings
+
+settings = RabbitMQSettings(
+    host="localhost",
+    port=5672,
+    username="guest",
+    password="guest",
 )
+
+same_settings = RabbitMQSettings.from_dict({
+    "host": "localhost",
+    "port": 5672,
+    "userName": "guest",
+    "password": "guest",
+})
 ```
 
-#### Consumer
+#### Publisher
+
 ```python
+from corewishlib.messaging.rabbitmq import RabbitMQPublisher
+
+publisher = RabbitMQPublisher(settings)
+
+publisher.publish(
+    exchange="events",
+    message={"event": "user.created", "user_id": "123"},
+    routing_key="user.created",
+    persistent=True,
+)
+
+publisher.publish_mass_transit(
+    exchange="MyNamespace:UserCreated",
+    message={"user_id": "123", "email": "user@example.com"},
+)
+
+publisher.close()
+```
+
+#### Consumer Base Class
+
+Subclass `ConsumerBase` and implement `on_message`.
+
+```python
+import json
+
 from corewishlib.messaging.rabbitmq import ConsumerBase
 
-class UserEventConsumer(ConsumerBase):
-    def __init__(self):
-        super().__init__(
-            settings=settings,
-            exchange_name="events",
-            exchange_type="topic",
-            queue_name="user-service-queue",
-            routing_keys=["user.*"]
-        )
-    
-    def process_message(self, channel, method, properties, body):
-        print(f"Received: {body}")
+class UserCreatedConsumer(ConsumerBase):
+    def on_message(self, channel, method, properties, body):
+        payload = json.loads(body)
+        print("received", payload)
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
-consumer = UserEventConsumer()
-consumer.start()
+consumer = UserCreatedConsumer(
+    queue_name="user-created",
+    exchange_name="events",
+    settings=settings,
+    exchange_type="fanout",
+    prefetch_count=10,
+)
+
+consumer.connect()
+consumer.start_listening_messages()
 ```
 
----
+Consumer notes:
 
-### 6. Redis
+- queue binding is handled inside `_start_consumer()`
+- acknowledgements are manual, so your `on_message` implementation must call `basic_ack()` or `basic_nack()`
+- the base class reconnects on common RabbitMQ connection/channel failures
+
+### Redis
+
+Install `corewishlib[redis]`.
+
+#### Sentinel Connections
+
+```python
+from corewishlib.messaging.redis import (
+    parse_sentinel_connection_string,
+    get_redis_sentinel_client,
+)
+
+config = parse_sentinel_connection_string(
+    "127.0.0.1:26379,127.0.0.2:26379,serviceName=mymaster,password=secret"
+)
+
+sentinel, redis_client = await get_redis_sentinel_client(config)
+```
 
 #### Pub/Sub Manager
+
+`RedisPubSubManager` is async and expects:
+
+- an already-created async Redis client
+- a list of channels or patterns
+- an async handler that receives the raw message dict
+
 ```python
 from corewishlib.messaging.redis import RedisPubSubManager
 
+async def handle_message(message):
+    print(message)
+
 manager = RedisPubSubManager(
-    connection_string="redis://localhost:6379/0"
+    redis_client=redis_client,
+    channels=["events:*"],
+    handler=handle_message,
+    use_patterns=True,
+    project_name="billing-service",
 )
 
-def message_handler(channel: str, message: str):
-    print(f"[{channel}] {message}")
-
-manager.subscribe("notifications", message_handler)
-manager.start()
-
-# Publish from another process
-import redis
-r = redis.Redis()
-r.publish("notifications", "Hello World")
+await manager.run()
 ```
 
-#### Data Access (Hash Scanning)
+#### Scan Helpers
+
 ```python
-from corewishlib.messaging.redis import fetch_hash_data, scan_hashes
+from corewishlib.messaging.redis import fetch_hash_data, scan_hashes, scan_keys
 
-# Fetch specific hash
-data = await fetch_hash_data(redis_client, "user:123")
+hash_data = await fetch_hash_data(redis_client, "user:123")
 
-# Scan all hashes matching pattern
-async for key, data in scan_hashes(redis_client, "user:*"):
-    print(f"{key}: {data}")
+items = await scan_hashes(redis_client, "user:*")
+keys = await scan_keys(redis_client, "user:*")
 ```
 
----
+`scan_hashes()` notes:
 
-### 7. MinIO/S3 Storage
+- if `data_field="data"` exists, it is parsed with `ast.literal_eval`
+- if you want raw hash dictionaries, pass `data_field=None`
+- you can also provide `parse_fn` to transform each hash record yourself
 
-#### Async Service
+### MinIO / S3-Compatible Storage
+
+Install `corewishlib[minio]`.
+
+#### Async MinIO Service
+
+The async service wraps the blocking MinIO client with a thread pool so it can be used inside async code.
+
 ```python
-from corewishlib.storage import MinioService, MinioConfig
+from datetime import timedelta
+
+from corewishlib.storage import MinioConfig, MinioService
 
 config = MinioConfig(
-    endpoint="minio:9000",
+    host="localhost",
+    port=9000,
     access_key="minioadmin",
     secret_key="minioadmin",
     bucket_name="uploads",
-    secure=False
+    secure=False,
 )
 
 service = MinioService(config)
 
-# Upload file
-await service.upload_file("path/to/file.pdf", "documents/file.pdf")
-
-# Download file
-await service.download_file("documents/file.pdf", "local/file.pdf")
-
-# Get presigned URL (60 min expiry)
-url = await service.get_presigned_url("documents/file.pdf", expiry=3600)
-
-# List objects
-files = await service.list_objects(prefix="documents/")
-
-# Health check
-health = await service.health_check()
-```
-
-#### Sync Service
-```python
-from corewishlib.storage import MinioSyncService, MinioSyncSettings
-
-settings = MinioSyncSettings(
-    endpoint="minio:9000",
-    access_key="minioadmin",
-    secret_key="minioadmin"
+object_name = await service.upload_file(
+    data=b"hello world",
+    folder="documents",
+    filename="hello.txt",
+    content_type="text/plain",
+    metadata={"source": "example"},
 )
 
-service = MinioSyncService(settings, bucket_name="uploads")
-service.upload_file("local.pdf", "remote.pdf")
+downloaded = await service.download_file(object_name)
+exists = await service.file_exists(object_name)
+listing = await service.list_objects(prefix="documents/")
+url = await service.get_presigned_url(object_name, expires=timedelta(minutes=30))
+health = await service.health_check()
+
+json_object = await service.upload_json(
+    {"user_id": "u1", "status": "active"},
+    folder="documents",
+    filename="user.json",
+)
+payload = await service.download_json(json_object)
+
+await service.delete_file(object_name)
+service.close()
 ```
 
----
-
-### 8. Vector Database (Milvus)
+#### Sync MinIO Service
 
 ```python
-from corewishlib.storage import VectorDBService, VectorDBConfig
-import numpy as np
+from corewishlib.storage import MinioSyncSettings, MinioSyncService
 
-config = VectorDBConfig(
-    host="milvus",
+settings = MinioSyncSettings(
+    host="localhost",
+    port="9000",
+    access_key="minioadmin",
+    secret_key="minioadmin",
+    bucket_name="uploads",
+    secure=False,
+)
+
+service = MinioSyncService(settings)
+service.ensure_bucket()
+
+service.upload_file("local.txt", object_name="docs/local.txt", content_type="text/plain")
+path = service.download_file("docs/local.txt", destination_folder="./downloads")
+exists = service.object_exists("docs/local.txt")
+objects = service.list_objects(prefix="docs/")
+service.delete_object("docs/local.txt")
+```
+
+### Vector Database
+
+Install `corewishlib[vectordb]` for Milvus and Weaviate support together, or `corewishlib[weaviate]` if you only need Weaviate.
+
+The storage module now exposes:
+
+- `VectorDBService`: generic facade that chooses a backend from the config type
+- `VectorDBConfig`: backwards-compatible alias for `MilvusVectorDBConfig`
+- `MilvusVectorDBConfig` and `MilvusVectorDBService`
+- `WeaviateVectorDBConfig` and `WeaviateVectorDBService`
+
+#### Milvus Example
+
+```python
+import numpy as np
+from pymilvus import DataType
+
+from corewishlib.storage import MilvusVectorDBConfig, VectorDBService
+
+config = MilvusVectorDBConfig(
+    host="localhost",
     port=19530,
     collection_name="product_embeddings",
-    dimension=768,
+    dimension=4,
     extra_fields=[
-        {"name": "product_id", "dtype": "VARCHAR", "max_length": 64},
-        {"name": "category", "dtype": "VARCHAR", "max_length": 128}
-    ]
+        {"name": "product_id", "dtype": DataType.VARCHAR, "max_length": 64},
+        {"name": "category", "dtype": DataType.VARCHAR, "max_length": 64},
+    ],
 )
 
 db = VectorDBService(config)
 
-# Insert vectors
-vectors = np.random.rand(10, 768)  # 10 embeddings
-extra_data = {
-    "product_id": ["P001", "P002", ...],
-    "category": ["electronics", "books", ...]
-}
-await db.insert(vectors, extra_data)
+vectors = np.array([
+    [0.1, 0.2, 0.3, 0.4],
+    [0.5, 0.1, 0.2, 0.9],
+], dtype=float)
 
-# Search
-query = np.random.rand(768)
+await db.insert(
+    vectors,
+    extra_data={
+        "product_id": ["p1", "p2"],
+        "category": ["books", "electronics"],
+    },
+)
+
 results = await db.search(
-    query_vector=query,
+    query_vector=[0.1, 0.2, 0.3, 0.4],
     limit=5,
     output_fields=["product_id", "category"],
-    filter_expr='category == "electronics"'
+    filter_expr='category == "books"',
 )
-# [{id: 1, score: 0.95, product_id: "P001", category: "electronics"}, ...]
 
-# Query by filter
-products = await db.query('category == "books"', limit=10)
-
-# Delete
-await db.delete_by_expr('category == "outdated"')
+rows = await db.query('category == "books"', output_fields=["id", "product_id"])
+await db.delete_by_expr('category == "books"')
+health = await db.health_check()
+await db.close()
 ```
 
----
+Milvus notes:
 
-### 9. FastAPI Middlewares
+- extra field definitions are passed directly into `FieldSchema`
+- `dtype` values should be valid `pymilvus.DataType` constants
+- `insert()` requires data for every configured extra field
 
-#### Apply All Middlewares at Once
+#### Weaviate Example
+
+```python
+import numpy as np
+from weaviate.classes.query import Filter
+
+from corewishlib.storage import WeaviateVectorDBConfig, VectorDBService
+
+config = WeaviateVectorDBConfig(
+    http_host="localhost",
+    http_port=8080,
+    http_secure=False,
+    grpc_host="localhost",
+    grpc_port=50051,
+    grpc_secure=False,
+    collection_name="ProductEmbeddings",
+    dimension=4,
+    extra_fields=[
+        {"name": "product_id", "dtype": "text"},
+        {"name": "category", "dtype": "text"},
+        {"name": "price", "dtype": "number"},
+    ],
+)
+
+db = VectorDBService(config)
+
+vectors = np.array([
+    [0.1, 0.2, 0.3, 0.4],
+    [0.5, 0.1, 0.2, 0.9],
+], dtype=float)
+
+await db.insert(
+    vectors,
+    extra_data={
+        "product_id": ["p1", "p2"],
+        "category": ["books", "electronics"],
+        "price": [9.99, 29.99],
+    },
+)
+
+results = await db.search(
+    query_vector=[0.1, 0.2, 0.3, 0.4],
+    limit=5,
+    output_fields=["product_id", "category", "price"],
+    filters=Filter.by_property("category").equal("books"),
+)
+
+rows = await db.query(
+    filter_expr=None,
+    output_fields=["product_id", "category", "price"],
+    filters=Filter.by_property("price").greater_than(5),
+    limit=10,
+)
+
+await db.delete_by_expr(
+    filter_expr=None,
+    filters=Filter.by_property("category").equal("books"),
+)
+
+health = await db.health_check()
+await db.close()
+```
+
+Weaviate notes:
+
+- the implementation uses the Weaviate Python client v4 connection and collections APIs
+- the collection is created automatically with self-provided vectors by default
+- for Weaviate, pass official `Filter` objects through the `filters=` argument on `search()`, `query()`, and `delete_by_expr()`
+- `extra_fields` accept simple strings such as `"text"`, `"int"`, `"number"`, `"bool"`, and their array variants
+- Weaviate search results include both `score` and `distance`, where `score` is the backend distance value for consistency with the generic return shape
+
+#### Generic Usage Pattern
+
+```python
+from corewishlib.storage import VectorDBService, MilvusVectorDBConfig, WeaviateVectorDBConfig
+
+milvus = VectorDBService(MilvusVectorDBConfig(collection_name="vectors"))
+weaviate = VectorDBService(WeaviateVectorDBConfig(collection_name="Vectors"))
+```
+
+### FastAPI Middlewares
+
+Install `corewishlib[fastapi]`. For Brotli compression, also install `corewishlib[compression]`.
+
+#### Apply a Full Stack
+
 ```python
 from fastapi import FastAPI
 from corewishlib.middlewares import MiddlewareStack
@@ -434,421 +803,504 @@ app = FastAPI()
 
 MiddlewareStack.apply(
     app,
-    # Health check
     health=True,
     health_path="/health",
-    service_name="my-api",
+    service_name="orders-api",
     service_version="1.0.0",
-    # Logging
     logging=True,
     log_excluded_paths=["/health", "/metrics"],
-    # Exception handler
     exception_handler=True,
     debug=False,
-    # CORS
     cors=True,
     cors_origins=["https://example.com"],
     cors_allow_credentials=True,
-    # Auth
     auth=True,
-    auth_keys=["secret-key-1", "secret-key-2"],
-    auth_exempt=["/docs", "/health"],
-    # Rate limiting
+    auth_keys=["secret-key"],
+    auth_exempt=["/docs", "/redoc", "/openapi.json", "/health"],
+    auth_header="X-API-Key",
     rate_limit=True,
     rate_limit_rpm=120,
-    # Compression
     compression=True,
-    compression_min_size=1024
+    compression_min_size=1024,
 )
 ```
 
-#### Use Individual Middlewares
+#### Individual Middlewares
+
 ```python
 from corewishlib.middlewares import (
     AuthMiddleware,
+    CompressionMiddleware,
+    CORSMiddleware,
+    ExceptionHandlerMiddleware,
+    HealthCheckMiddleware,
     LoggingMiddleware,
-    ExceptionHandlerMiddleware
+    RateLimitMiddleware,
 )
 
-app.add_middleware(ExceptionHandlerMiddleware, debug=False)
-app.add_middleware(LoggingMiddleware)
-app.add_middleware(AuthMiddleware, api_keys=["my-secret-key"])
+app.add_middleware(HealthCheckMiddleware, path="/health", service_name="orders-api", version="1.0.0")
+app.add_middleware(LoggingMiddleware, excluded_paths=["/health"])
+app.add_middleware(ExceptionHandlerMiddleware, debug=True)
+app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])
+app.add_middleware(AuthMiddleware, api_keys=["secret-key"])
+app.add_middleware(RateLimitMiddleware, requests_per_minute=60)
+app.add_middleware(CompressionMiddleware, minimum_size=500)
 ```
 
----
+Middleware behavior summary:
 
-### 10. Resilience Patterns
+- `AuthMiddleware`: accepts API key from configured header, `Authorization: Bearer ...`, or `api_key` query parameter
+- `HealthCheckMiddleware`: intercepts the health path and returns service metadata with uptime
+- `RateLimitMiddleware`: in-memory token bucket per client IP
+- `CompressionMiddleware`: prefers Brotli when accepted, falls back to gzip
+- `ExceptionHandlerMiddleware`: converts common exceptions into structured JSON responses
 
-#### Retry with Exponential Backoff
+### Resilience
+
+#### Exponential Backoff
+
+```python
+from corewishlib.resilience import exponential_backoff
+
+try:
+    raise RuntimeError("temporary error")
+except Exception as exc:
+    exponential_backoff(retries=2, exception=exc, max_wait=30)
+```
+
+#### Retry Decorator
+
 ```python
 from corewishlib.resilience import retry_with_backoff
 
-@retry_with_backoff(max_retries=5, base_delay=1.0, max_delay=60.0)
-async def fetch_data():
-    response = await http_client.get("https://api.example.com/data")
-    return response.json()
+@retry_with_backoff(max_retries=3, base=2, max_wait=10)
+def flaky_sync():
+    ...
+
+@retry_with_backoff(max_retries=5, base=2, max_wait=60)
+async def flaky_async():
+    ...
 ```
 
 #### Circuit Breaker
+
 ```python
 from corewishlib.resilience import CircuitBreaker
 
-def create_connection():
-    return connect_to_service()
+def connect():
+    return create_connection()
 
-def check_health(conn):
+def is_healthy(conn):
     return conn.ping()
 
 breaker = CircuitBreaker(
-    factory=create_connection,
-    health_check=check_health,
-    check_interval=30.0,
-    failure_threshold=3
+    connect_fn=connect,
+    health_check_fn=is_healthy,
+    max_retries=3,
+    cooldown=5,
 )
 
-# Get connection (auto-reconnects if unhealthy)
-conn = breaker.get_connection()
+connection = breaker.ensure_healthy()
+breaker.reset()
 ```
 
-#### Retry Queue (for failed operations)
-```python
-from corewishlib.resilience import RetryQueue, FailedMessage
-
-queue = RetryQueue()
-
-try:
-    send_notification(user_id, message)
-except Exception as e:
-    queue.add(FailedMessage(
-        operation="send_notification",
-        data={"user_id": user_id, "message": message},
-        error=str(e)
-    ))
-
-# Process retry queue
-def retry_handler(msg: FailedMessage):
-    send_notification(msg.data["user_id"], msg.data["message"])
-
-queue.start(retry_handler, interval=60.0)
-```
-
----
-
-### 11. Service Discovery (Consul)
+#### Retry Queue
 
 ```python
-from corewishlib.discovery import ConsulService
+from corewishlib.resilience import RetryQueue
 
-consul = ConsulService(host="consul", port=8500)
+queue = RetryQueue(max_queue_size=1000, retry_intervals=[10, 30, 60], check_interval=5)
 
-# Get healthy service addresses
-addresses = consul.get_service_addresses("my-api", passing=True)
-# ["10.0.1.5:8080", "10.0.1.6:8080"]
+queue.add("user.created", {"user_id": "123"}, max_retries=3)
 
-# Get random instance
-addr = consul.get_random_address("my-api")
+def republish(key, payload):
+    print("retry", key, payload)
 
-# KV store
-consul.kv_put("config/feature-flag", "enabled")
-value = consul.kv_get("config/feature-flag")
-
-# Register service
-consul.register_service(
-    name="my-api",
-    service_id="my-api-node-1",
-    address="10.0.1.10",
-    port=8080,
-    check={"http": "http://10.0.1.10:8080/health", "interval": "10s"}
-)
+queue.process(republish)
+print(queue.size)
 ```
 
----
+### Crypto
 
-### 12. Encryption
+Install `corewishlib[crypto]`.
 
 ```python
 from corewishlib.crypto import AESCipher
 
-cipher = AESCipher(key="my-secret-key-32-chars-long!!!!!")
+cipher = AESCipher("very-secret-passphrase")
 
-encrypted = cipher.encrypt("sensitive data")
-# "base64-encoded-ciphertext..."
-
+encrypted = cipher.encrypt("sensitive text")
 decrypted = cipher.decrypt(encrypted)
-# "sensitive data"
 ```
 
----
+Implementation notes:
 
-### 13. Process Management
+- the provided key string is hashed with SHA-256
+- AES mode is CBC
+- the IV is random and prepended to the ciphertext before base64 encoding
+
+### Process Management
 
 ```python
+import time
 from corewishlib.process import ProcessManager
 
 manager = ProcessManager()
 
-def worker_func(name: str):
+def worker(name):
     while not manager.shutdown_event.is_set():
-        print(f"Worker {name} running...")
+        print(f"{name} working")
         time.sleep(1)
 
-# Start workers
-manager.start_process("worker-1", target=worker_func, args=("worker-1",))
-manager.start_process("worker-2", target=worker_func, args=("worker-2",))
+manager.start_process("worker-1", target=worker, args=("worker-1",))
+manager.start_process("worker-2", target=worker, args=("worker-2",), daemon=True)
 
-# Check status
 print(manager.status())
-# {"worker-1": {"pid": 1234, "alive": True, ...}}
+print(manager.alive_count())
 
-# Graceful shutdown
-manager.shutdown_all(timeout=10.0)
+manager.shutdown_all(timeout=5)
 ```
 
----
+`ProcessManager` provides:
 
-### 14. Health Tracking
+- `start_process()`
+- `stop_process()`
+- `shutdown_all()`
+- `alive_count()`
+- `status()`
+- shared `shutdown_event`
+
+### Health Tracking
 
 ```python
 from corewishlib.process import HealthTracker
 
 tracker = HealthTracker()
+tracker.set_initializing("database")
+tracker.set_healthy("redis")
+tracker.set_unhealthy("rabbitmq", "connection refused")
 
-tracker.set_healthy("database")
-tracker.set_unhealthy("redis", "Connection timeout")
-tracker.set_initializing("rabbitmq")
-
-# Check overall health
-is_healthy = tracker.is_healthy()  # False (redis is unhealthy)
-
-# Get summary
-summary = tracker.summary()
-# {
-#   "overall": "unhealthy",
-#   "components": {
-#     "database": {"status": "healthy", "message": None},
-#     "redis": {"status": "unhealthy", "message": "Connection timeout"},
-#     "rabbitmq": {"status": "initializing", "message": None}
-#   }
-# }
+print(tracker.is_healthy("redis"))
+print(tracker.is_healthy())
+print(tracker.summary())
 ```
 
----
-
-### 15. Profiling
+### Profiling
 
 ```python
-from corewishlib.profiler import profile_function, SimpleProfiler
+from corewishlib.profiler import SimpleProfiler, profile_function, profile_request
 
 @profile_function(track_memory=True)
-def expensive_operation():
-    data = [i**2 for i in range(1000000)]
-    return sum(data)
+def build_index():
+    return [i * i for i in range(10000)]
 
-# Logs: [profiler] expensive_operation: 125.43ms, peak_mem=76543.2KB
+@profile_function(name="custom-task")
+async def async_job():
+    ...
 
-# Context manager
-with SimpleProfiler("data_processing"):
-    process_large_dataset()
-# Logs: [profiler] data_processing: 3421.12ms
+with SimpleProfiler("load-data", track_memory=True):
+    build_index()
 ```
 
----
+`profile_request` is just a convenience wrapper that labels the function name with `request:...`.
 
-### 16. Auto-Routing
+### Auto-Routing
+
+Install `corewishlib[fastapi]`.
 
 ```python
-from fastapi import FastAPI
+from fastapi import FastAPI, APIRouter
 from corewishlib.routing import register_routes, register_websockets
 
 app = FastAPI()
 
-# Auto-discover and register all routers in myapp.api.routes
-register_routes(app, "myapp.api.routes", prefix="/api/v1")
-
-# Auto-discover and register WebSocket endpoints
+register_routes(app, "myapp.api.routes", prefix="/api/v1", tags=["api"])
 register_websockets(app, "myapp.api.websockets")
 ```
 
-**Example route module (`myapp/api/routes/users.py`):**
+Route package convention:
+
 ```python
+# myapp/api/routes/users.py
 from fastapi import APIRouter
 
 router = APIRouter()
 
 @router.get("/users")
 def list_users():
-    return {"users": []}
+    return {"items": []}
 ```
 
----
-
-### 17. Coordinator (Service Orchestration)
+Websocket package convention:
 
 ```python
+# myapp/api/websockets/chat.py
+def register(app):
+    @app.websocket("/ws/chat")
+    async def chat_socket(ws):
+        await ws.accept()
+        await ws.send_text("connected")
+```
+
+### Coordinator
+
+`BaseCoordinator` is useful for long-running workers and service processes.
+
+```python
+import asyncio
 from corewishlib.coordinator import BaseCoordinator
-from loguru import logger
 
-class MyServiceCoordinator(BaseCoordinator):
+class WorkerCoordinator(BaseCoordinator):
     async def initialize(self):
-        # Set up connections, consumers, etc.
-        self.db = await connect_database()
-        self.consumer = await setup_consumer()
-        logger.info("Initialized")
-    
-    async def run(self):
-        # Main loop
-        while self.running:
-            messages = await self.consumer.fetch()
-            for msg in messages:
-                await self.process(msg)
-    
-    async def cleanup(self):
-        await self.db.close()
-        await self.consumer.close()
-        logger.info("Cleanup complete")
+        self.counter = 0
 
-# Runs until SIGINT/SIGTERM
-coordinator = MyServiceCoordinator()
-coordinator.start()
+    async def run(self):
+        while self.running:
+            self.counter += 1
+            await asyncio.sleep(1)
+
+    async def cleanup(self):
+        print("cleanup called")
+
+WorkerCoordinator().start()
 ```
 
----
+Lifecycle:
 
-### 18. DTOs
+1. `initialize()`
+2. `run()`
+3. `cleanup()`
 
-#### Event DTO
+`start()` installs `SIGINT` and `SIGTERM` handlers and runs the lifecycle with `asyncio.run()`.
+
+### DTOs
+
 ```python
-from corewishlib.dto import BaseEvent
+from corewishlib.dto import BaseEvent, BaseResponseDTO, MassTransitMessage
 
 event = BaseEvent(
     event_type="user.created",
     source="user-service",
-    payload={"user_id": "123", "email": "john@example.com"}
+    correlation_id="req-123",
+    payload={"user_id": "u1"},
 )
 
-data = event.to_dict()
+event_dict = event.to_dict()
+same_event = BaseEvent.from_dict(event_dict)
+
+response = BaseResponseDTO.ok(message="done", data={"count": 1})
+failed = BaseResponseDTO.fail(message="failed", error_code=500, error_detail="unexpected")
+
+mt = MassTransitMessage.create(
+    message={"user_id": "u1"},
+    message_types=["urn:message:Contracts:UserCreated"],
+    source="queue:user-service",
+    destination="queue:notification-service",
+)
+
+envelope = mt.to_dict()
 ```
 
-#### MassTransit Message
-```python
-from corewishlib.dto import MassTransitMessage
+### Discovery (Consul)
 
-msg = MassTransitMessage.create(
-    message={"user_id": "123", "action": "created"},
-    message_types=["urn:message:MyApp:UserCreated"],
-    source="user-service",
-    destination="notification-service"
+Install `corewishlib[consul]`.
+
+```python
+from corewishlib.discovery import ConsulService
+
+consul = ConsulService(host="localhost", port=8500, token=None)
+
+addresses = consul.get_service_addresses("orders-api", passing=True)
+random_address = consul.get_random_address("orders-api")
+
+consul.kv_put("config/orders/feature_x", "enabled")
+value = consul.kv_get("config/orders/feature_x")
+consul.kv_delete("config/orders/feature_x")
+
+consul.register_service(
+    name="orders-api",
+    service_id="orders-api-1",
+    address="10.0.0.10",
+    port=8080,
+    tags=["api", "v1"],
+    check={"http": "http://10.0.0.10:8080/health", "interval": "10s"},
 )
 
-envelope = msg.to_dict()
-# Publish to RabbitMQ in MassTransit format
+consul.deregister_service("orders-api-1")
 ```
 
----
-
-### 19. Helpers
+### Deduplication
 
 ```python
-from corewishlib.helpers import (
-    # Async
-    run_async, create_task,
-    # File
-    ensure_directory, cleanup_old_files,
-    # Web
-    download_file, download_files,
-    # Type conversion
-    str_to_float, str_to_bool, str_to_int, safe_get,
-    # Collections
-    split_dict, chunk_list, key_value_list_to_dict,
-    # Network
-    get_local_ip, get_hostname, extract_ip_from_url, get_mac_address,
-    # Signals
-    define_signal_handlers,
-    # FPS
-    FPSCounter
+from corewishlib.deduplication import NotificationDeduplicator
+
+dedup = NotificationDeduplicator(window_seconds=300)
+
+if dedup.should_send("camera-1", "motion"):
+    print("send notification")
+
+dedup.reset("camera-1", "motion")
+dedup.cleanup()
+```
+
+### Helpers
+
+The `helpers` module contains small standalone utilities.
+
+#### Async Helpers
+
+```python
+from corewishlib.helpers import run_async, create_task, run_coordinator
+
+task = run_async(async_job())
+another_task = create_task(async_job())
+```
+
+`run_async()` returns a scheduled task if an event loop is already running, otherwise it runs the coroutine to completion with `asyncio.run()`.
+
+#### File Helpers
+
+```python
+from corewishlib.helpers import ensure_directory, cleanup_old_files
+
+folder = ensure_directory("./tmp/output")
+removed = cleanup_old_files(folder, max_age_seconds=3600, extensions=[".tmp", ".log"])
+```
+
+#### Web Helpers
+
+```python
+from corewishlib.helpers import download_file, download_files, download_json
+
+path = download_file("https://example.com/report.csv", destination_folder="downloads")
+paths = download_files(
+    ["https://example.com/a.txt", "https://example.com/b.txt"],
+    download_folder="downloads",
+    overwrite=True,
 )
+api_data = download_json("https://example.com/api/status")
+```
 
-# Run async function from sync code
-result = run_async(async_function())
+#### Conversion Helpers
 
-# Download files
-download_file("https://example.com/file.pdf", "downloads/file.pdf")
+```python
+from corewishlib.helpers import str_to_float, str_to_bool, str_to_int, merge_dict, safe_get
 
-# Type conversion
-price = str_to_float("1.234,56", locale_decimal=",")  # 1234.56
-enabled = str_to_bool("yes")  # True
+price = str_to_float("1.234,56")
+enabled = str_to_bool("yes")
+count = str_to_int("42", default=0)
+merged = merge_dict({"a": 1}, {"b": 2})
+timeout = safe_get({"timeout": "30"}, "timeout", cast=int)
+```
 
-# Collections
-chunks = chunk_list([1, 2, 3, 4, 5], chunk_size=2)  # [[1,2], [3,4], [5]]
+#### Collection Helpers
 
-# Network
-ip = get_local_ip()
+```python
+from corewishlib.helpers import split_dict, key_value_list_to_dict, chunk_list, unique_list
+
+parts = split_dict({"a": 1, "b": 2, "c": 3}, chunk_size=2)
+flat = key_value_list_to_dict([{"Key": "env", "Value": "prod"}])
+chunks = chunk_list([1, 2, 3, 4, 5], chunk_size=2)
+unique = unique_list(["a", "b", "a", "c"])
+users = unique_list(
+    [{"id": 1, "name": "A"}, {"id": 1, "name": "B"}, {"id": 2, "name": "C"}],
+    key=lambda item: item["id"],
+)
+```
+
+#### Network Helpers
+
+```python
+from corewishlib.helpers import get_local_ip, extract_ip_from_url, get_hostname, get_mac_address
+
+local_ip = get_local_ip()
+ip = extract_ip_from_url("http://10.0.0.7:8080")
 hostname = get_hostname()
-
-# Graceful shutdown
-define_signal_handlers(shutdown_callback)
-
-# FPS tracking
-fps = FPSCounter(window_size=100)
-for frame in video:
-    process_frame(frame)
-    fps.tick()  # Logs average FPS every 100 frames
+mac = get_mac_address()
 ```
 
----
+#### Signal Helpers
 
-## 🏗️ Module Overview
+```python
+from corewishlib.helpers import define_signal_handlers
 
-| Module | Purpose |
-|--------|---------|
-| `config` | JSON settings with fallback |
-| `logging` | File + OpenSearch logging |
-| `exceptions` | HTTP exception hierarchy |
-| `enums` | Status codes, component health |
-| `responses` | Pydantic response models |
-| `database` | SQLAlchemy ORM + repository |
-| `messaging.rabbitmq` | RabbitMQ consumer/publisher |
-| `messaging.redis` | Redis Sentinel, Pub/Sub, data access |
-| `storage` | MinIO/S3 + Milvus vector DB |
-| `middlewares` | 7 FastAPI middlewares + stack helper |
-| `resilience` | Backoff, circuit breaker, retry queue |
-| `crypto` | AES encryption |
-| `deduplication` | Time-window notification dedup |
-| `discovery` | Consul service discovery + KV |
-| `process` | Multiprocess manager + health tracker |
-| `profiler` | Function/request timing |
-| `routing` | Auto-register FastAPI routes |
-| `coordinator` | Service lifecycle orchestration |
-| `dto` | Event/response/MassTransit DTOs |
-| `helpers` | Async, file, web, type, network utils |
-| `utils` | UTC datetime helpers |
+def on_shutdown(signum, frame):
+    print("shutdown", signum)
 
----
+define_signal_handlers(on_shutdown)
+```
 
-## 📋 Requirements
+#### FPS Counter
 
-- **Python**: 3.9+
-- **Core dependencies**: `loguru`, `requests`
-- **Optional dependencies**: See installation extras above
+```python
+from corewishlib.helpers import FPSCounter
 
----
+fps = FPSCounter(interval=10, label="Inference")
 
-## 📄 License
+for _ in range(1000):
+    result = fps.tick()
+    if result is not None:
+        frames, avg = result
+        print(frames, avg)
+```
 
-MIT License - see [LICENSE](LICENSE) file for details.
+### Utils
 
----
+```python
+from corewishlib.utils import utc_now, utc_now_iso, utc_timestamp
 
-## 🤝 Contributing
+print(utc_now())
+print(utc_now_iso())
+print(utc_timestamp())
+```
 
-Contributions are welcome! Please open an issue or submit a pull request.
+### Enums
 
----
+```python
+from corewishlib.enums import StatusCode, ComponentStatus, ComponentErrorType
 
-## 📞 Support
+print(StatusCode.OK.value)
+print(ComponentStatus.Working)
 
-For issues, questions, or feature requests, please open an issue on GitHub.
+worst = ComponentErrorType.find_most_significant([
+    ComponentErrorType.NoError,
+    ComponentErrorType.ConnectionError,
+    ComponentErrorType.ProcessingError,
+])
+```
 
----
+## Optional Dependency Map
 
-**Built with ❤️ for microservices development**
+| Module | Extra |
+| --- | --- |
+| `config`, `exceptions`, `helpers`, `utils`, `enums`, `deduplication`, `process`, `profiler`, `coordinator` | core install |
+| `responses`, `middlewares`, `routing` | `fastapi` |
+| `database` | `database` or `postgres` |
+| PostgreSQL driver support | `postgres` |
+| `messaging.rabbitmq` | `rabbitmq` |
+| `messaging.redis` | `redis` |
+| `storage.MinioService`, `storage.MinioSyncService` | `minio` |
+| `storage.VectorDBService`, `storage.MilvusVectorDBService` | `vectordb` |
+| `storage.WeaviateVectorDBService` | `weaviate` or `vectordb` |
+| OpenSearch logging | `opensearch` |
+| AES crypto | `crypto` |
+| Consul discovery | `consul` |
+| Brotli response compression | `compression` |
+
+## Practical Notes
+
+- Some modules import optional dependencies at import time. If a dependency is missing, install the matching extra before importing that module.
+- The root package intentionally exports only a small subset of the library. Most functionality lives in submodules.
+- `MinioService` and `VectorDBService` expose async methods, but both wrap underlying blocking SDK calls in different ways. They are designed for application convenience rather than extreme throughput tuning.
+- `RetryQueue` and `RateLimitMiddleware` are in-memory implementations. They are simple and useful, but not distributed/shared across processes.
+- `SettingsLoader` is JSON-only. There is no built-in YAML or environment variable layering.
+- `RepositoryBase.delete()` performs a real delete. If you want soft delete behavior, call the model's `soft_delete()` and commit, or extend the repository for your own policy.
+
+## Requirements
+
+- Python 3.9+
+- Optional dependencies according to the modules you use
+
+## License
+
+MIT License. See [LICENSE](LICENSE).

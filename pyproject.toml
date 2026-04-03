@@ -60,6 +60,11 @@ minio = [
 ]
 vectordb = [
     "pymilvus>=2.3.0",
+    "weaviate-client>=4.16.4",
+    "numpy",
+]
+weaviate = [
+    "weaviate-client>=4.16.4",
     "numpy",
 ]
 opensearch = [
@@ -87,6 +92,7 @@ all = [
     "redis>=5.0.0",
     "minio>=7.2.0",
     "pymilvus>=2.3.0",
+    "weaviate-client>=4.16.4",
     "numpy",
     "requests",
     "urllib3",

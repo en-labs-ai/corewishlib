@@ -9,6 +9,7 @@ Usage:
 """
 
 import io
+import json
 import uuid
 import asyncio
 import mimetypes
@@ -62,6 +63,13 @@ class MinioService:
         if self.client is None:
             raise ConnectionError("MinIO client is not connected")
 
+    async def _run_in_executor(self, func, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            self._thread_pool,
+            lambda: func(*args, **kwargs),
+        )
+
     async def upload_file(
         self, data: bytes, folder: str = "",
         filename: Optional[str] = None, content_type: Optional[str] = None,
@@ -83,22 +91,43 @@ class MinioService:
         meta = {k: str(v) for k, v in (metadata or {}).items()}
         meta["upload_timestamp"] = datetime.now(timezone.utc).isoformat()
 
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(
-            self._thread_pool,
-            lambda: self.client.put_object(
-                self.bucket_name, object_name,
-                io.BytesIO(data), len(data),
-                content_type=content_type, metadata=meta,
-            ),
+        await self._run_in_executor(
+            self.client.put_object,
+            self.bucket_name,
+            object_name,
+            io.BytesIO(data),
+            len(data),
+            content_type=content_type,
+            metadata=meta,
         )
         logger.info(f"Uploaded: {object_name} ({len(data)} bytes)")
         return object_name
 
+    async def upload_json(
+        self,
+        data: Any,
+        folder: str = "",
+        filename: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        ensure_ascii: bool = False,
+        indent: Optional[int] = None,
+    ) -> str:
+        """Serialize a JSON payload and upload it as an object."""
+        if filename is None:
+            filename = f"{uuid.uuid4().hex}.json"
+
+        payload = json.dumps(data, ensure_ascii=ensure_ascii, indent=indent).encode("utf-8")
+        return await self.upload_file(
+            data=payload,
+            folder=folder,
+            filename=filename,
+            content_type="application/json",
+            metadata=metadata,
+        )
+
     async def download_file(self, object_name: str) -> bytes:
         """Download an object and return its bytes."""
         self._check_client()
-        loop = asyncio.get_running_loop()
 
         def _download():
             response = None
@@ -110,22 +139,22 @@ class MinioService:
                     response.close()
                     response.release_conn()
 
-        data = await loop.run_in_executor(self._thread_pool, _download)
+        data = await self._run_in_executor(_download)
         logger.info(f"Downloaded: {object_name} ({len(data)} bytes)")
         return data
 
+    async def download_json(self, object_name: str, encoding: str = "utf-8") -> Any:
+        """Download and deserialize a JSON object."""
+        data = await self.download_file(object_name)
+        return json.loads(data.decode(encoding))
+
     async def delete_file(self, object_name: str) -> None:
         self._check_client()
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(
-            self._thread_pool,
-            lambda: self.client.remove_object(self.bucket_name, object_name),
-        )
+        await self._run_in_executor(self.client.remove_object, self.bucket_name, object_name)
         logger.info(f"Deleted: {object_name}")
 
     async def list_objects(self, prefix: str = "", recursive: bool = True) -> List[Dict[str, Any]]:
         self._check_client()
-        loop = asyncio.get_running_loop()
 
         def _list():
             result = []
@@ -138,11 +167,10 @@ class MinioService:
                 })
             return result
 
-        return await loop.run_in_executor(self._thread_pool, _list)
+        return await self._run_in_executor(_list)
 
     async def file_exists(self, object_name: str) -> bool:
         self._check_client()
-        loop = asyncio.get_running_loop()
 
         def _exists():
             try:
@@ -151,24 +179,22 @@ class MinioService:
             except S3Error:
                 return False
 
-        return await loop.run_in_executor(self._thread_pool, _exists)
+        return await self._run_in_executor(_exists)
 
     async def get_presigned_url(self, object_name: str, expires: timedelta = timedelta(hours=1)) -> str:
         self._check_client()
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            self._thread_pool,
-            lambda: self.client.presigned_get_object(self.bucket_name, object_name, expires=expires),
+        return await self._run_in_executor(
+            self.client.presigned_get_object,
+            self.bucket_name,
+            object_name,
+            expires=expires,
         )
 
     async def health_check(self) -> Dict[str, Any]:
         if self.client is None:
             return {"status": "unhealthy", "message": "Client not connected"}
         try:
-            loop = asyncio.get_running_loop()
-            exists = await loop.run_in_executor(
-                self._thread_pool, self.client.bucket_exists, self.bucket_name,
-            )
+            exists = await self._run_in_executor(self.client.bucket_exists, self.bucket_name)
             return {"status": "healthy" if exists else "unhealthy", "bucket": self.bucket_name}
         except Exception as e:
             return {"status": "unhealthy", "error": str(e)}

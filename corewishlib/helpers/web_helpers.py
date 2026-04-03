@@ -6,8 +6,10 @@ Usage:
     download_files(["https://example.com/a.png", "https://example.com/b.png"])
 """
 
+import json
 import os
-from typing import List, Optional, Union
+from contextlib import nullcontext
+from typing import Any, Dict, List, Optional, Union
 
 import requests
 from loguru import logger
@@ -20,6 +22,7 @@ def download_file(
     overwrite: bool = False,
     chunk_size: int = 8192,
     timeout: int = 60,
+    session: Optional[requests.Session] = None,
 ) -> Optional[str]:
     """
     Download a file from a URL.
@@ -31,6 +34,7 @@ def download_file(
         overwrite: Replace existing files.
         chunk_size: Streaming chunk size in bytes.
         timeout: Request timeout in seconds.
+        session: Optional reusable ``requests.Session`` for multiple downloads.
 
     Returns:
         Path to the downloaded file, or ``None`` on failure.
@@ -38,6 +42,8 @@ def download_file(
     try:
         if destination_path is None:
             filename = os.path.basename(url.split("?")[0])
+            if not filename:
+                filename = "downloaded_file"
             os.makedirs(destination_folder, exist_ok=True)
             destination_path = os.path.join(destination_folder, filename)
         else:
@@ -49,13 +55,15 @@ def download_file(
             return destination_path
 
         logger.info(f"Downloading {url} -> {destination_path}")
-        response = requests.get(url, stream=True, timeout=timeout)
-        response.raise_for_status()
+        session_context = nullcontext(session) if session is not None else requests.Session()
+        with session_context as active_session:
+            response = active_session.get(url, stream=True, timeout=timeout)
+            response.raise_for_status()
 
-        with open(destination_path, "wb") as fh:
-            for chunk in response.iter_content(chunk_size=chunk_size):
-                if chunk:
-                    fh.write(chunk)
+            with open(destination_path, "wb") as fh:
+                for chunk in response.iter_content(chunk_size=chunk_size):
+                    if chunk:
+                        fh.write(chunk)
 
         logger.info(f"Downloaded successfully: {destination_path}")
         return destination_path
@@ -72,6 +80,8 @@ def download_files(
     urls: Union[str, List[str]],
     download_folder: str = "downloads",
     overwrite: bool = False,
+    chunk_size: int = 8192,
+    timeout: int = 60,
 ) -> List[str]:
     """
     Download multiple files from a list of URLs.
@@ -83,9 +93,46 @@ def download_files(
         urls = [urls]
 
     results: List[str] = []
-    for url in urls:
-        path = download_file(url, destination_folder=download_folder, overwrite=overwrite)
-        if path:
-            results.append(path)
+    with requests.Session() as session:
+        for url in urls:
+            path = download_file(
+                url,
+                destination_folder=download_folder,
+                overwrite=overwrite,
+                chunk_size=chunk_size,
+                timeout=timeout,
+                session=session,
+            )
+            if path:
+                results.append(path)
 
     return results
+
+
+def download_json(
+    url: str,
+    timeout: int = 60,
+    session: Optional[requests.Session] = None,
+    **request_kwargs: Any,
+) -> Optional[Union[Dict[str, Any], List[Any]]]:
+    """
+    Download and decode a JSON response.
+
+    Args:
+        url: Source URL.
+        timeout: Request timeout in seconds.
+        session: Optional reusable ``requests.Session``.
+        request_kwargs: Additional keyword arguments passed to ``requests.get``.
+    """
+    try:
+        session_context = nullcontext(session) if session is not None else requests.Session()
+        with session_context as active_session:
+            response = active_session.get(url, timeout=timeout, **request_kwargs)
+            response.raise_for_status()
+            return response.json()
+    except json.JSONDecodeError as exc:
+        logger.exception(f"Invalid JSON returned from {url}: {exc}")
+        return None
+    except requests.RequestException as exc:
+        logger.exception(f"Failed to download JSON from {url}: {exc}")
+        return None

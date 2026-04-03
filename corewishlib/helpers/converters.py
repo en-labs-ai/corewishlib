@@ -1,37 +1,70 @@
 """
 Type conversion helpers.
 
-Provides robust string-to-type conversions that handle edge cases
-like comma decimal separators and case-insensitive booleans.
+Provides tolerant string-to-type conversions for common service inputs.
 """
+
+from typing import Any, Optional
 
 from loguru import logger
 
 
-def str_to_float(value):
-    """Convert a string to float, handling comma decimal separators."""
+_TRUE_VALUES = {"true", "1", "yes", "y", "on"}
+_FALSE_VALUES = {"false", "0", "no", "n", "off"}
+
+
+def str_to_float(value: Any, default: Optional[float] = None) -> Optional[float]:
+    """
+    Convert a value to float.
+
+    Supports:
+    - regular numeric types
+    - strings with spaces
+    - comma decimal separators
+    - common thousands separators
+    """
     if isinstance(value, float):
         return value
     if isinstance(value, int):
         return float(value)
     if isinstance(value, str):
-        return float(value.replace(',', '.'))
+        normalized = value.strip().replace(" ", "")
+        if not normalized:
+            return default
+
+        # Normalize common decimal/thousands separator formats.
+        if "," in normalized and "." in normalized:
+            if normalized.rfind(",") > normalized.rfind("."):
+                normalized = normalized.replace(".", "").replace(",", ".")
+            else:
+                normalized = normalized.replace(",", "")
+        elif "," in normalized:
+            normalized = normalized.replace(",", ".")
+
+        try:
+            return float(normalized)
+        except ValueError:
+            logger.error(f"Cannot convert string to float: {value}")
+            return default
+
     logger.error(f"Cannot convert {type(value)} to float: {value}")
-    return None
+    return default
 
 
-def str_to_bool(value):
-    """Convert a string to boolean (case-insensitive)."""
+def str_to_bool(value: Any, default: Optional[bool] = None) -> Optional[bool]:
+    """Convert a value to bool using common truthy and falsy strings."""
     if isinstance(value, bool):
         return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
     if isinstance(value, str):
         lower = value.strip().lower()
-        if lower == "true":
+        if lower in _TRUE_VALUES:
             return True
-        elif lower == "false":
+        if lower in _FALSE_VALUES:
             return False
     logger.error(f"Cannot convert to boolean: {value}")
-    return None
+    return default
 
 
 def str_to_int(value, default=None):

@@ -15,7 +15,6 @@ variables:
 steps:
   - checkout: self
     clean: true
-    fetchTags: true
 
   - task: UsePythonVersion@0
     displayName: Use Python $(pythonVersion)

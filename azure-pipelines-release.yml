@@ -9,9 +9,9 @@ pool:
   vmImage: ubuntu-latest
 
 variables:
-  pythonVersion: '3.11'
-  packageName: 'corewishlib'
-  azureFeed: 'YOUR_FEED_NAME'
+  pythonVersion: "3.11"
+  packageName: "corewishlib"
+  azureFeed: "corewishlib-feed"
 
 steps:
   - checkout: self
@@ -21,7 +21,7 @@ steps:
   - task: UsePythonVersion@0
     displayName: Use Python $(pythonVersion)
     inputs:
-      versionSpec: '$(pythonVersion)'
+      versionSpec: "$(pythonVersion)"
 
   - script: |
       python -m pip install --upgrade pip setuptools wheel
@@ -40,7 +40,7 @@ steps:
   - task: TwineAuthenticate@1
     displayName: Authenticate to Azure Artifacts feed
     inputs:
-      artifactFeed: '$(azureFeed)'
+      artifactFeed: "$(azureFeed)"
 
   - script: |
       python -m twine upload --repository $(azureFeed) --config-file $(PYPIRC_PATH) dist/*

@@ -10,19 +10,18 @@ pr:
       - main
       - master
 
-pool:
-  vmImage: ubuntu-latest
+pool: OZVERIPoolPAT
 
 strategy:
   matrix:
     py39:
-      python.version: '3.9'
+      python.version: "3.9"
     py310:
-      python.version: '3.10'
+      python.version: "3.10"
     py311:
-      python.version: '3.11'
+      python.version: "3.11"
     py312:
-      python.version: '3.12'
+      python.version: "3.12"
 
 steps:
   - checkout: self
@@ -31,7 +30,7 @@ steps:
   - task: UsePythonVersion@0
     displayName: Use Python $(python.version)
     inputs:
-      versionSpec: '$(python.version)'
+      versionSpec: "$(python.version)"
 
   - script: |
       python -m pip install --upgrade pip setuptools wheel

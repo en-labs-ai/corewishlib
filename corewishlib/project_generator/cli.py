@@ -6,6 +6,68 @@ from pathlib import Path
 from corewishlib.project_generator.generator import generate_project
 
 
+PRESET_OVERRIDES = {
+    "minimal": {
+        "include_persistence": False,
+        "include_auth": False,
+        "include_redis": False,
+        "include_rabbitmq": False,
+        "include_minio": False,
+        "include_vectordb": False,
+        "include_consul": False,
+        "include_opensearch": False,
+    },
+    "api-only": {
+        "include_redis": False,
+        "include_rabbitmq": False,
+        "include_minio": False,
+        "include_vectordb": False,
+        "include_consul": False,
+        "include_opensearch": False,
+    },
+    "worker": {
+        "include_auth": False,
+        "include_minio": False,
+        "include_vectordb": False,
+        "include_consul": False,
+        "include_opensearch": False,
+    },
+}
+
+
+def _resolve_feature_flags(args) -> dict:
+    resolved = {
+        "include_persistence": not args.no_persistence,
+        "include_auth": not args.no_auth,
+        "include_redis": not args.no_redis,
+        "include_rabbitmq": not args.no_rabbitmq,
+        "include_minio": not args.no_minio,
+        "include_vectordb": not args.no_vectordb,
+        "include_consul": not args.no_consul,
+        "include_opensearch": not args.no_opensearch,
+    }
+    if args.preset:
+        resolved.update(PRESET_OVERRIDES[args.preset])
+    return resolved
+
+
+def _resolve_template_variant(args) -> str:
+    if args.preset:
+        return args.preset
+    if any([
+        args.no_persistence,
+        args.no_auth,
+        args.no_redis,
+        args.no_rabbitmq,
+        args.no_minio,
+        args.no_vectordb,
+        args.no_consul,
+        args.no_opensearch,
+    ]):
+        return "custom"
+    return "default"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="corewishlib-api",
@@ -38,6 +100,68 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Include VS Code devcontainer scaffolding.",
     )
+    preset_group = create_parser.add_mutually_exclusive_group()
+    preset_group.add_argument(
+        "--minimal",
+        dest="preset",
+        action="store_const",
+        const="minimal",
+        help="Generate the leanest scaffold with no auth, persistence, or optional integrations.",
+    )
+    preset_group.add_argument(
+        "--api-only",
+        dest="preset",
+        action="store_const",
+        const="api-only",
+        help="Generate a clean web API scaffold with auth and persistence but without optional integrations.",
+    )
+    preset_group.add_argument(
+        "--worker",
+        dest="preset",
+        action="store_const",
+        const="worker",
+        help="Generate an internal-service style scaffold with persistence, Redis, and RabbitMQ but no public auth-focused extras.",
+    )
+    create_parser.add_argument(
+        "--no-persistence",
+        action="store_true",
+        help="Generate the template without database, migrations, and seeding scaffolding.",
+    )
+    create_parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="Generate the template without user/auth endpoints and authorization helpers.",
+    )
+    create_parser.add_argument(
+        "--no-redis",
+        action="store_true",
+        help="Generate the template without Redis integration bootstrap.",
+    )
+    create_parser.add_argument(
+        "--no-rabbitmq",
+        action="store_true",
+        help="Generate the template without RabbitMQ integration bootstrap.",
+    )
+    create_parser.add_argument(
+        "--no-minio",
+        action="store_true",
+        help="Generate the template without MinIO integration bootstrap.",
+    )
+    create_parser.add_argument(
+        "--no-vectordb",
+        action="store_true",
+        help="Generate the template without vector database integration bootstrap.",
+    )
+    create_parser.add_argument(
+        "--no-consul",
+        action="store_true",
+        help="Generate the template without Consul integration bootstrap.",
+    )
+    create_parser.add_argument(
+        "--no-opensearch",
+        action="store_true",
+        help="Generate the template without OpenSearch logging integration.",
+    )
     return parser
 
 
@@ -46,12 +170,15 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "create":
+        feature_flags = _resolve_feature_flags(args)
         target = generate_project(
             project_name=args.project_name,
             output_dir=Path(args.output),
             force=args.force,
+            template_variant=_resolve_template_variant(args),
             include_docker=args.docker,
             include_devcontainer=args.devcontainer,
+            **feature_flags,
         )
         print(f"Project created at: {target}")
         print("Next steps:")

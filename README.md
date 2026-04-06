@@ -95,7 +95,22 @@ Create it in a custom parent directory:
 ```bash
 corewishlib-api create my_service --output ./services
 corewishlib-api create my_service --docker --devcontainer
+corewishlib-api create my_service --no-auth
+corewishlib-api create my_service --no-persistence
+corewishlib-api create my_service --no-redis --no-rabbitmq --no-minio
+corewishlib-api create my_service --no-vectordb --no-consul --no-opensearch
+corewishlib-api create my_service --minimal
+corewishlib-api create my_service --api-only
+corewishlib-api create my_service --worker
 ```
+
+The generator is full-featured by default. The CLI flags are subtractive, so options like `--no-auth`, `--no-persistence`, `--no-redis`, `--no-rabbitmq`, `--no-minio`, `--no-vectordb`, `--no-consul`, and `--no-opensearch` remove those parts from the scaffold instead of enabling them.
+
+Preset shortcuts are also available:
+
+- `--minimal`: no auth, no persistence, and no optional integrations
+- `--api-only`: keeps auth and persistence, removes optional integrations
+- `--worker`: keeps persistence plus Redis/RabbitMQ, removes auth-facing and non-worker integrations
 
 The generated template is intentionally backend-focused and excludes AI-specific code. It includes:
 

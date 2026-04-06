@@ -16,11 +16,12 @@ def _to_package_name(project_name: str) -> str:
     return normalized
 
 
-def _render_template(content: str, project_name: str, package_name: str) -> str:
+def _render_template(content: str, project_name: str, package_name: str, template_variant: str) -> str:
     return (
         content.replace("__PROJECT_NAME__", project_name)
         .replace("__PACKAGE_NAME__", package_name)
         .replace("__SERVICE_NAME__", project_name.replace("_", " ").replace("-", " ").title())
+        .replace("__TEMPLATE_VARIANT__", template_variant)
     )
 
 
@@ -28,8 +29,17 @@ def generate_project(
     project_name: str,
     output_dir: Path,
     force: bool = False,
+    template_variant: str = "default",
     include_docker: bool = False,
     include_devcontainer: bool = False,
+    include_persistence: bool = True,
+    include_auth: bool = True,
+    include_redis: bool = True,
+    include_rabbitmq: bool = True,
+    include_minio: bool = True,
+    include_vectordb: bool = True,
+    include_consul: bool = True,
+    include_opensearch: bool = True,
 ) -> Path:
     package_name = _to_package_name(project_name)
     output_dir = Path(output_dir).expanduser().resolve()
@@ -51,9 +61,17 @@ def generate_project(
     for relative_path, template_content in get_templates(
         include_docker=include_docker,
         include_devcontainer=include_devcontainer,
+        include_persistence=include_persistence,
+        include_auth=include_auth,
+        include_redis=include_redis,
+        include_rabbitmq=include_rabbitmq,
+        include_minio=include_minio,
+        include_vectordb=include_vectordb,
+        include_consul=include_consul,
+        include_opensearch=include_opensearch,
     ).items():
-        rendered_content = _render_template(template_content, project_name, package_name)
-        destination = target_dir / _render_template(relative_path, project_name, package_name)
+        rendered_content = _render_template(template_content, project_name, package_name, template_variant)
+        destination = target_dir / _render_template(relative_path, project_name, package_name, template_variant)
         ensure_directory(str(destination.parent))
         destination.write_text(rendered_content, encoding="utf-8")
 

@@ -336,7 +336,7 @@ def _render_generator_readme(
     quick_start = [
         "python -m venv .venv",
         ".venv\\Scripts\\activate",
-        "pip install -e .",
+        "python -m pip install -e .",
         "copy .env.example .env",
     ]
     if include_persistence:
@@ -797,14 +797,14 @@ def _build_integration_sections(
 
     if include_redis:
         import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.redis_client import create_redis_client")
-        startup_lines.append('        self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, create_redis_client(self.settings))')
+        startup_lines.append('        self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, lambda: create_redis_client(self.settings))')
         summary_lines.append('            "redis": self.redis_client is not None,')
     else:
         startup_lines.append("        self.redis_client = None")
 
     if include_rabbitmq:
         import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.rabbitmq_client import create_rabbitmq_publisher")
-        startup_lines.append('        self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, create_rabbitmq_publisher(self.settings))')
+        startup_lines.append('        self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, lambda: create_rabbitmq_publisher(self.settings))')
         shutdown_lines.append("        if self.rabbitmq_publisher is not None:")
         shutdown_lines.append("            self.rabbitmq_publisher.close()")
         summary_lines.append('            "rabbitmq": self.rabbitmq_publisher is not None,')
@@ -813,7 +813,7 @@ def _build_integration_sections(
 
     if include_minio:
         import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.minio_client import create_minio_service")
-        startup_lines.append('        self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, create_minio_service(self.settings))')
+        startup_lines.append('        self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, lambda: create_minio_service(self.settings))')
         shutdown_lines.append("        if self.minio_service is not None:")
         shutdown_lines.append("            self.minio_service.close()")
         summary_lines.append('            "minio": self.minio_service is not None,')
@@ -822,7 +822,7 @@ def _build_integration_sections(
 
     if include_vectordb:
         import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.vectordb_client import create_vector_db_service")
-        startup_lines.append('        self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, create_vector_db_service(self.settings))')
+        startup_lines.append('        self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, lambda: create_vector_db_service(self.settings))')
         shutdown_lines.append("        if self.vector_db_service is not None:")
         shutdown_lines.append("            await self.vector_db_service.close()")
         summary_lines.append('            "vector_db": self.vector_db_service is not None,')
@@ -831,7 +831,7 @@ def _build_integration_sections(
 
     if include_consul:
         import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.consul_client import create_consul_service")
-        startup_lines.append('        self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, create_consul_service(self.settings))')
+        startup_lines.append('        self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, lambda: create_consul_service(self.settings))')
         summary_lines.append('            "consul": self.consul_service is not None,')
     else:
         startup_lines.append("        self.consul_service = None")
@@ -904,12 +904,12 @@ def _render_container_no_persistence(
         "    async def shutdown(self):",
         *(shutdown_lines or ["        return None"]),
         "",
-        "    async def _track_async(self, component: str, enabled: bool, awaitable):",
+        "    async def _track_async(self, component: str, enabled: bool, awaitable_factory):",
         "        if not enabled:",
         "            return None",
         "        self.health_tracker.set_initializing(component)",
         "        try:",
-        "            result = await awaitable",
+        "            result = await awaitable_factory()",
         '            if result is None:',
         '                self.health_tracker.set_unhealthy(component, "enabled but not configured")',
         "            else:",
@@ -959,12 +959,12 @@ def _render_container_persistence_no_auth(
         "    async def shutdown(self):",
         *(shutdown_lines or ["        return None"]),
         "",
-        "    async def _track_async(self, component: str, enabled: bool, awaitable):",
+        "    async def _track_async(self, component: str, enabled: bool, awaitable_factory):",
         "        if not enabled:",
         "            return None",
         "        self.health_tracker.set_initializing(component)",
         "        try:",
-        "            result = await awaitable",
+        "            result = await awaitable_factory()",
         '            if result is None:',
         '                self.health_tracker.set_unhealthy(component, "enabled but not configured")',
         "            else:",
@@ -1042,12 +1042,12 @@ def _render_container_full(
         "    async def shutdown(self):",
         *(shutdown_lines or ["        return None"]),
         "",
-        "    async def _track_async(self, component: str, enabled: bool, awaitable):",
+        "    async def _track_async(self, component: str, enabled: bool, awaitable_factory):",
         "        if not enabled:",
         "            return None",
         "        self.health_tracker.set_initializing(component)",
         "        try:",
-        "            result = await awaitable",
+        "            result = await awaitable_factory()",
         '            if result is None:',
         '                self.health_tracker.set_unhealthy(component, "enabled but not configured")',
         "            else:",

@@ -89,6 +89,9 @@ migrations = [
     "sqlalchemy>=2.0",
 ]
 all = [
+    "pydantic_settings",
+    "pydantic[email]",
+    "uvicorn",
     "fastapi",
     "starlette",
     "pydantic>=2.0",

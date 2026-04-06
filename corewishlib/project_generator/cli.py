@@ -212,7 +212,7 @@ def main(argv=None) -> int:
         print("Next steps:")
         print(f"  cd {target}")
         print("  copy .env.example .env")
-        print("  pip install -e .")
+        print("  python -m pip install -e .")
         print("  uvicorn main:app --reload")
         return 0
 

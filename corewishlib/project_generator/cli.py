@@ -72,12 +72,40 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="corewishlib-api",
         description="Generate a clean onion-architecture FastAPI microservice template.",
+        epilog=(
+            "Examples:\n"
+            "  corewishlib-api create my_service\n"
+            "  corewishlib-api create my_service --docker --devcontainer\n"
+            "  corewishlib-api create my_service --minimal\n"
+            "  corewishlib-api create my_service --api-only\n"
+            "  corewishlib-api create my_service --worker\n"
+            "  corewishlib-api create my_service --no-auth --no-persistence --no-redis\n"
+            "\n"
+            "By default the generator includes all supported features. "
+            "Use presets for shortcuts or --no-* flags to remove features selectively."
+        ),
+        formatter_class=argparse.RawTextHelpFormatter,
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     create_parser = subparsers.add_parser(
         "create",
         help="Create a new API project template.",
+        description=(
+            "Create a development-ready FastAPI service scaffold.\n\n"
+            "Default behavior includes auth, persistence, migrations, seeding, and optional integrations.\n"
+            "Use a preset for a quick starting shape, or remove pieces explicitly with --no-* flags."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  corewishlib-api create my_service\n"
+            "  corewishlib-api create my_service --docker --devcontainer\n"
+            "  corewishlib-api create my_service --minimal\n"
+            "  corewishlib-api create my_service --api-only --output ./services\n"
+            "  corewishlib-api create my_service --worker --force\n"
+            "  corewishlib-api create my_service --no-auth --no-vectordb --no-minio\n"
+        ),
+        formatter_class=argparse.RawTextHelpFormatter,
     )
     create_parser.add_argument("project_name", help="Project directory and service name.")
     create_parser.add_argument(

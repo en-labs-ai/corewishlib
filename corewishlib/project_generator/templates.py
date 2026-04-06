@@ -164,6 +164,7 @@ def _render_pyproject(
     if include_opensearch:
         corewishlib_extras.append("opensearch")
     dependencies.append(f'"corewishlib[{",".join(corewishlib_extras)}]>={COREWISHLIB_TEMPLATE_VERSION}",')
+    dependency_block = "\n            ".join(dependencies)
 
     return dedent(f"""\
         [build-system]
@@ -177,7 +178,7 @@ def _render_pyproject(
         readme = "README.md"
         requires-python = ">=3.10"
         dependencies = [
-            {'\n            '.join(dependencies)}
+            {dependency_block}
         ]
 
         [tool.setuptools.packages.find]
@@ -1078,12 +1079,13 @@ def _render_dockerfile(include_persistence: bool) -> str:
             "COPY scripts ./scripts",
         ])
     copy_lines.append("COPY main.py ./")
+    copy_block = "\n".join(copy_lines)
     return dedent(f"""\
         FROM python:3.11-slim
 
         WORKDIR /app
 
-        {'\n        '.join(copy_lines)}
+        {copy_block}
 
         RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -e .
 

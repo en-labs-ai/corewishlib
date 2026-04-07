@@ -12,37 +12,57 @@ pr:
 
 pool: OZVERIPoolPAT
 
-steps:
-  - checkout: self
-    clean: true
+jobs:
+  - job: build_and_test
+    displayName: Build and test across Python versions
+    strategy:
+      matrix:
+        python39:
+          pythonVersion: '3.9'
+        python310:
+          pythonVersion: '3.10'
+        python311:
+          pythonVersion: '3.11'
+        python312:
+          pythonVersion: '3.12'
 
-  - script: |
-      python --version
-      python -c "import sys; assert sys.version_info >= (3, 9), 'Python 3.9+ is required on the self-hosted agent'"
-    displayName: Verify agent Python
+    steps:
+      - checkout: self
+        clean: true
 
-  - script: |
-      python -m pip install --upgrade pip setuptools wheel
-      python -m pip install build
-    displayName: Install build tools
+      - task: UsePythonVersion@0
+        displayName: Use Python $(pythonVersion)
+        inputs:
+          versionSpec: '$(pythonVersion)'
+          architecture: 'x64'
 
-  - script: |
-      python -m build
-    displayName: Build package
+      - script: |
+          python --version
+          python -c "import sys; assert sys.version_info >= (3, 9), 'Python 3.9+ is required'"
+        displayName: Verify agent Python
 
-  - script: |
-      python -m pip install dist/*.whl
-      python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__}')"
-      python -c "from corewishlib.config import SettingsLoader"
-      python -c "from corewishlib.exceptions import CommonException"
-      python -c "from corewishlib.enums import StatusCode"
-      python -c "from corewishlib.utils import utc_now"
-      python -c "from corewishlib.helpers import run_async"
-    displayName: Verify package imports
+      - script: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install build
+        displayName: Install build tools
 
-  - task: PublishPipelineArtifact@1
-    displayName: Publish dist artifacts
-    inputs:
-      targetPath: dist
-      artifact: corewishlib-dist
-      publishLocation: pipeline
+      - script: |
+          python -m build
+        displayName: Build package
+
+      - script: |
+          python -m pip install dist/*.whl
+          python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__}')"
+          python -c "from corewishlib.config import SettingsLoader"
+          python -c "from corewishlib.exceptions import CommonException"
+          python -c "from corewishlib.enums import StatusCode"
+          python -c "from corewishlib.utils import utc_now"
+          python -c "from corewishlib.helpers import run_async"
+        displayName: Verify package imports
+
+      - task: PublishPipelineArtifact@1
+        displayName: Publish dist artifacts
+        inputs:
+          targetPath: dist
+          artifact: corewishlib-dist-$(pythonVersion)
+          publishLocation: pipeline

@@ -28,12 +28,12 @@ steps:
     displayName: Verify agent Python
 
   - script: |
-      python -m pip install --upgrade pip setuptools wheel
-      python -m pip install build twine
+      python -m pip install --upgrade pip
+      python -m pip install setuptools==74.1.3 wheel==0.45.1 build==1.2.2.post1 twine==5.1.1
     displayName: Install release tools
 
   - script: |
-      python -m build
+      python -m build --wheel
     displayName: Build package
 
   - script: |
@@ -47,7 +47,7 @@ steps:
       artifactFeed: "$(azureFeed)"
 
   - script: |
-      python -m twine upload --repository $(azureFeedName) --config-file $(PYPIRC_PATH) dist/*
+      python -m twine upload --repository $(azureFeedName) --config-file $(PYPIRC_PATH) dist/*.whl
     displayName: Publish to Azure Artifacts
 
   - task: PublishBuildArtifacts@1

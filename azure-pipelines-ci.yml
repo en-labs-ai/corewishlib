@@ -51,7 +51,7 @@ jobs:
         displayName: Build package
 
       - script: |
-          python -m pip install dist/*.whl
+          for %%f in (dist\*.whl) do python -m pip install "%%f"
           python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__}')"
           python -c "from corewishlib.config import SettingsLoader"
           python -c "from corewishlib.exceptions import CommonException"

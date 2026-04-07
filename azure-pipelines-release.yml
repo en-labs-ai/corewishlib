@@ -36,7 +36,7 @@ steps:
     displayName: Build package
 
   - script: |
-      python -m pip install dist/*.whl
+      for %%f in (dist\*.whl) do python -m pip install "%%f"
       python -c "import corewishlib; print(f'OK: v{corewishlib.__version__}')"
     displayName: Smoke test built package
 

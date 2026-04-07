@@ -9,7 +9,7 @@ pool: OZVERIPoolPAT
 
 variables:
   packageName: "corewishlib"
-  azureFeed: "corewishlib-feed"
+  azureFeed: "$(System.TeamProject)/corewishlib-feed"
 
 steps:
   - checkout: self

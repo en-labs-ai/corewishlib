@@ -9,7 +9,8 @@ pool: OZVERIPoolPAT
 
 variables:
   packageName: "corewishlib"
-  azureFeed: "$(System.TeamProject)/corewishlib-feed"
+  azureFeedName: "corewishlib-feed"
+  azureFeed: "$(System.TeamProject)/$(azureFeedName)"
 
 steps:
   - checkout: self
@@ -46,7 +47,7 @@ steps:
       artifactFeed: "$(azureFeed)"
 
   - script: |
-      python -m twine upload --repository $(azureFeed) --config-file $(PYPIRC_PATH) dist/*
+      python -m twine upload --repository $(azureFeedName) --config-file $(PYPIRC_PATH) dist/*
     displayName: Publish to Azure Artifacts
 
   - task: PublishBuildArtifacts@1

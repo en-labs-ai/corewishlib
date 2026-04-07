@@ -49,9 +49,9 @@ steps:
       python -m twine upload --repository $(azureFeed) --config-file $(PYPIRC_PATH) dist/*
     displayName: Publish to Azure Artifacts
 
-  - task: PublishPipelineArtifact@1
+  - task: PublishBuildArtifacts@1
     displayName: Publish release artifacts
     inputs:
-      targetPath: dist
-      artifact: $(packageName)-release
-      publishLocation: pipeline
+      PathtoPublish: dist
+      ArtifactName: $(packageName)-release
+      publishLocation: Container

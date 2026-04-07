@@ -60,9 +60,9 @@ jobs:
           python -c "from corewishlib.helpers import run_async"
         displayName: Verify package imports
 
-      - task: PublishPipelineArtifact@1
+      - task: PublishBuildArtifacts@1
         displayName: Publish dist artifacts
         inputs:
-          targetPath: dist
-          artifact: corewishlib-dist-$(pythonVersion)
-          publishLocation: pipeline
+          PathtoPublish: dist
+          ArtifactName: corewishlib-dist-$(pythonVersion)
+          publishLocation: Container

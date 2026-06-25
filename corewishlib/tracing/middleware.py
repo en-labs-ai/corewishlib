@@ -1,14 +1,22 @@
 """
 TracingMiddleware — injects trace context into every incoming HTTP request.
 Adds trace_id to response headers for client-side correlation.
+
+Requires ``starlette`` (installed via ``corewishlib[fastapi]``).
 """
 
 from __future__ import annotations
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-
 from corewishlib.tracing.setup import get_tracer
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.requests import Request
+    _starlette_available = True
+except ImportError:
+    BaseHTTPMiddleware = object  # type: ignore[assignment,misc]
+    Request = None  # type: ignore[assignment]
+    _starlette_available = False
 
 
 class TracingMiddleware(BaseHTTPMiddleware):
@@ -23,6 +31,11 @@ class TracingMiddleware(BaseHTTPMiddleware):
     """
 
     def __init__(self, app, tracer_name: str = "corewishlib", inject_header: bool = True) -> None:
+        if not _starlette_available:
+            raise ImportError(
+                "TracingMiddleware requires starlette. "
+                "Install with: pip install corewishlib[fastapi]"
+            )
         super().__init__(app)
         self._tracer_name = tracer_name
         self._inject = inject_header

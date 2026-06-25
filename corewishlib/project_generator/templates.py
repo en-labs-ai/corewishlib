@@ -4,7 +4,7 @@ from textwrap import dedent
 from typing import Dict
 
 
-COREWISHLIB_TEMPLATE_VERSION = "2.0.0"
+COREWISHLIB_TEMPLATE_VERSION = "2.2.0"
 
 
 def _indent_lines(lines: list[str], spaces: int = 0) -> str:
@@ -23,6 +23,7 @@ def _render_env_example(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
+    include_tracing: bool = True,
 ) -> str:
     lines = [
         "APP_NAME=__SERVICE_NAME__",
@@ -119,6 +120,12 @@ def _render_env_example(
             "CONSUL_PORT=8500",
             "CONSUL_TOKEN=",
         ])
+    if include_tracing:
+        lines.extend([
+            "",
+            "ENABLE_TRACING=false",
+            "OTLP_ENDPOINT=http://jaeger:4317",
+        ])
     return "\n".join(lines) + "\n"
 
 
@@ -131,6 +138,7 @@ def _render_pyproject(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
+    include_tracing: bool = True,
 ) -> str:
     dependencies = [
         '"fastapi",',
@@ -163,6 +171,8 @@ def _render_pyproject(
         corewishlib_extras.append("consul")
     if include_opensearch:
         corewishlib_extras.append("opensearch")
+    if include_tracing:
+        corewishlib_extras.append("tracing")
     dependencies.append(f'"corewishlib[{",".join(corewishlib_extras)}]>={COREWISHLIB_TEMPLATE_VERSION}",')
     dependency_block = "\n            ".join(dependencies)
 
@@ -198,6 +208,7 @@ def _render_settings_template(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
+    include_tracing: bool = True,
 ) -> str:
     lines = [
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
@@ -289,6 +300,11 @@ def _render_settings_template(
             '    CONSUL_HOST: str = "localhost"',
             "    CONSUL_PORT: int = 8500",
             '    CONSUL_TOKEN: str = ""',
+        ])
+    if include_tracing:
+        lines.extend([
+            "    ENABLE_TRACING: bool = False",
+            '    OTLP_ENDPOINT: str = "http://jaeger:4317"',
         ])
     lines.extend([
         "",
@@ -795,6 +811,10 @@ def _build_integration_sections(
     attribute_lines: list[str] = []
     summary_lines: list[str] = []
 
+    # Event bus is always included — zero-cost, enables decoupled domain events
+    import_lines.append("from corewishlib.events import EventBus")
+    startup_lines.append("        self.event_bus = EventBus()")
+
     if include_redis:
         import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.redis_client import create_redis_client")
         startup_lines.append('        self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, lambda: create_redis_client(self.settings))')
@@ -1095,6 +1115,79 @@ def _render_dockerfile(include_persistence: bool) -> str:
     """)
 
 
+def _render_app_py(include_tracing: bool = True) -> str:
+    tracing_import = (
+        "\nfrom corewishlib.tracing import TracingConfig, TracingMiddleware, setup_tracing"
+        if include_tracing else ""
+    )
+    tracing_lifespan = (
+        "\n    if settings.ENABLE_TRACING:\n"
+        "        setup_tracing(TracingConfig(\n"
+        "            service_name=settings.APP_NAME,\n"
+        "            service_version=settings.APP_VERSION,\n"
+        "            otlp_endpoint=settings.OTLP_ENDPOINT,\n"
+        "        ))"
+        if include_tracing else ""
+    )
+    tracing_middleware = (
+        "\n                tracing=settings.ENABLE_TRACING,"
+        if include_tracing else ""
+    )
+    tracing_middleware_class = (
+        "\n                tracing_middleware_class=TracingMiddleware,"
+        if include_tracing else ""
+    )
+    return dedent(f"""\
+        from contextlib import asynccontextmanager
+
+        from fastapi import FastAPI
+        {tracing_import}
+        from corewishlib.middlewares import MiddlewareStack
+        from corewishlib.routing import register_routes, register_websockets
+
+        from __PACKAGE_NAME__.infrastructure.bootstrap.container import ServiceContainer
+        from __PACKAGE_NAME__.infrastructure.config.settings import settings
+        from __PACKAGE_NAME__.infrastructure.logging.setup import cleanup_logging, configure_logging
+
+
+        @asynccontextmanager
+        async def lifespan(app: FastAPI):{tracing_lifespan}
+            configure_logging(settings)
+            container = ServiceContainer(settings)
+            await container.startup()
+            app.state.container = container
+            yield
+            await container.shutdown()
+            cleanup_logging()
+
+
+        def create_app() -> FastAPI:
+            app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION, lifespan=lifespan)
+            MiddlewareStack.apply(
+                app,
+                health=True,
+                health_path="/health",
+                service_name=settings.APP_NAME,
+                service_version=settings.APP_VERSION,
+                logging=True,
+                log_excluded_paths=["/health"],
+                exception_handler=True,
+                debug=settings.DEBUG,
+                cors=True,
+                cors_origins=settings.cors_origins,
+                cors_allow_credentials=True,
+                auth=False,
+                rate_limit=True,
+                rate_limit_rpm=settings.RATE_LIMIT_RPM,
+                compression=True,
+                compression_min_size=512,
+            )
+            register_routes(app, "__PACKAGE_NAME__.api.routes", prefix=settings.API_PREFIX)
+            register_websockets(app, "__PACKAGE_NAME__.api.websockets")
+            return app
+    """)
+
+
 def _apply_feature_flags(
     templates: Dict[str, str],
     include_persistence: bool,
@@ -1106,19 +1199,24 @@ def _apply_feature_flags(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
+    include_tracing: bool = True,
 ) -> None:
     templates[".env.example"] = _render_env_example(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch
+        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch,
+        include_tracing=include_tracing,
     )
     templates["pyproject.toml"] = _render_pyproject(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch
+        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch,
+        include_tracing=include_tracing,
     )
     templates["README.md"] = _render_generator_readme(
         include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch
     )
     templates["src/__PACKAGE_NAME__/infrastructure/config/settings.py"] = _render_settings_template(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch
+        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch,
+        include_tracing=include_tracing,
     )
+    templates["src/__PACKAGE_NAME__/api/app.py"] = _render_app_py(include_tracing=include_tracing)
     templates["src/__PACKAGE_NAME__/api/routes/sample_items.py"] = _render_sample_items_route(include_auth)
     templates["src/__PACKAGE_NAME__/api/routes/system.py"] = _render_system_route(include_auth)
     if include_opensearch:
@@ -1251,6 +1349,7 @@ def get_templates(
     include_vectordb: bool = True,
     include_consul: bool = True,
     include_opensearch: bool = True,
+    include_tracing: bool = True,
 ) -> Dict[str, str]:
     templates: Dict[str, str] = {}
 
@@ -3387,6 +3486,7 @@ def get_templates(
         include_vectordb=include_vectordb,
         include_consul=include_consul,
         include_opensearch=include_opensearch,
+        include_tracing=include_tracing,
     )
 
     templates.pop("src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_token_blocklist.py", None)

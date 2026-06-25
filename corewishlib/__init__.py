@@ -6,7 +6,7 @@ database ORM, messaging (RabbitMQ/Redis), object storage (MinIO), vector DB (Mil
 middlewares, resilience patterns, service discovery, encryption, profiling, and more.
 """
 
-__version__ = "2.1.2"
+__version__ = "2.2.0"
 
 # ---------- Configuration ----------
 from corewishlib.config import SettingsLoader, get_app_settings
@@ -70,6 +70,34 @@ except ImportError:
     error_response = None
     paginated_response = None
 
+# ---------- Cache ----------
+from corewishlib.cache import ICacheBackend, CacheService, KeyBuilder, cached, invalidates, MemoryBackend, RedisBackend
+
+# ---------- Events ----------
+from corewishlib.events import DomainEvent, EventBus, default_bus, on_event
+
+# ---------- Pagination ----------
+from corewishlib.pagination import (
+    PageParams, CursorParams, PageResult, CursorResult,
+    OffsetPaginator, CursorPaginator, paginate_list,
+)
+
+# ---------- Health ----------
+from corewishlib.health import (
+    IHealthProbe, ProbeResult, ProbeStatus,
+    HealthChecker, HealthReport,
+    DatabaseProbe, RedisProbe, HttpProbe, RabbitMQProbe,
+)
+
+# ---------- Tracing ----------
+from corewishlib.tracing import TracingConfig, setup_tracing, get_tracer, traced, TracingMiddleware
+
+# ---------- Kubernetes ----------
+from corewishlib.kubernetes import (
+    ServiceConfig, ResourceRequirements, ProbeConfig, HPAConfig, IngressConfig,
+    ManifestGenerator, HelmChartGenerator,
+)
+
 __all__ = [
     # Meta
     "__version__",
@@ -88,4 +116,19 @@ __all__ = [
     # Responses (optional - requires pydantic)
     "BaseResponse", "DataResponse", "ErrorResponse", "ListResponse",
     "PaginatedResponse", "success_response", "error_response", "paginated_response",
+    # Cache
+    "ICacheBackend", "CacheService", "KeyBuilder", "cached", "invalidates", "MemoryBackend", "RedisBackend",
+    # Events
+    "DomainEvent", "EventBus", "default_bus", "on_event",
+    # Pagination
+    "PageParams", "CursorParams", "PageResult", "CursorResult",
+    "OffsetPaginator", "CursorPaginator", "paginate_list",
+    # Health
+    "IHealthProbe", "ProbeResult", "ProbeStatus", "HealthChecker", "HealthReport",
+    "DatabaseProbe", "RedisProbe", "HttpProbe", "RabbitMQProbe",
+    # Tracing
+    "TracingConfig", "setup_tracing", "get_tracer", "traced", "TracingMiddleware",
+    # Kubernetes
+    "ServiceConfig", "ResourceRequirements", "ProbeConfig", "HPAConfig", "IngressConfig",
+    "ManifestGenerator", "HelmChartGenerator",
 ]

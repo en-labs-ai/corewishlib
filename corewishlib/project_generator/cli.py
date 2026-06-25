@@ -16,6 +16,7 @@ PRESET_OVERRIDES = {
         "include_vectordb": False,
         "include_consul": False,
         "include_opensearch": False,
+        "include_tracing": False,
     },
     "api-only": {
         "include_redis": False,
@@ -45,6 +46,7 @@ def _resolve_feature_flags(args) -> dict:
         "include_vectordb": not args.no_vectordb,
         "include_consul": not args.no_consul,
         "include_opensearch": not args.no_opensearch,
+        "include_tracing": not args.no_tracing,
     }
     if args.preset:
         resolved.update(PRESET_OVERRIDES[args.preset])
@@ -63,6 +65,7 @@ def _resolve_template_variant(args) -> str:
         args.no_vectordb,
         args.no_consul,
         args.no_opensearch,
+        args.no_tracing,
     ]):
         return "custom"
     return "default"
@@ -189,6 +192,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-opensearch",
         action="store_true",
         help="Generate the template without OpenSearch logging integration.",
+    )
+    create_parser.add_argument(
+        "--no-tracing",
+        action="store_true",
+        help="Generate the template without OpenTelemetry distributed tracing bootstrap.",
     )
     return parser
 

@@ -1,6 +1,6 @@
 # corewishlib
 
-`corewishlib` is a modular Python library for backend and microservice projects. It groups together common building blocks such as settings loading, structured exceptions, FastAPI middlewares, SQLAlchemy helpers, RabbitMQ and Redis utilities, MinIO storage, Milvus vector search, resilience primitives, profiling helpers, and small operational utilities.
+`corewishlib` is a modular Python library for backend and microservice projects. It groups together common building blocks such as settings loading, structured exceptions, FastAPI middlewares, SQLAlchemy helpers, RabbitMQ and Redis utilities, MinIO storage, Milvus vector search, resilience primitives, caching, domain events, pagination, distributed tracing, deep health checks, Kubernetes/Helm generation, and small operational utilities.
 
 The package is intentionally split into focused modules, so you can install only what you need and import only the pieces your service uses.
 
@@ -15,6 +15,12 @@ The package is intentionally split into focused modules, so you can install only
 - [Quick Start](#quick-start)
 - [Top-Level Imports](#top-level-imports)
 - [Module Documentation](#module-documentation)
+  - [Cache](#cache)
+  - [Events](#events)
+  - [Pagination](#pagination)
+  - [Health](#health)
+  - [Tracing](#tracing)
+  - [Kubernetes](#kubernetes)
 - [Optional Dependency Map](#optional-dependency-map)
 - [Practical Notes](#practical-notes)
 - [Requirements](#requirements)
@@ -44,6 +50,12 @@ The package is intentionally split into focused modules, so you can install only
 - `utils`: UTC datetime helpers
 - `enums`: shared status and component enums
 - `project_generator`: CLI scaffold for onion-architecture FastAPI services
+- `cache`: Redis and in-memory cache with `@cached` decorator, `ICacheBackend` protocol, and TTL management
+- `events`: async in-process domain event bus with `@on_event` decorator (Observer / DDD pattern)
+- `pagination`: offset and cursor pagination with `PageParams`, `PageResult`, and SQLAlchemy helpers
+- `health`: pluggable deep health probe system — database, Redis, HTTP, and RabbitMQ probes with `HealthChecker`
+- `tracing`: OpenTelemetry distributed tracing with `@traced` decorator, `TracingMiddleware`, and `setup_tracing`
+- `kubernetes`: Kubernetes manifest and Helm chart generator from a single `ServiceConfig` dataclass
 
 ## Installation
 
@@ -77,6 +89,9 @@ pip install corewishlib[auth]
 pip install corewishlib[consul]
 pip install corewishlib[migrations]
 pip install corewishlib[compression]
+pip install corewishlib[tracing]
+pip install corewishlib[kubernetes]
+pip install corewishlib[health]
 pip install corewishlib[all]
 ```
 
@@ -99,16 +114,17 @@ corewishlib-api create my_service --no-auth
 corewishlib-api create my_service --no-persistence
 corewishlib-api create my_service --no-redis --no-rabbitmq --no-minio
 corewishlib-api create my_service --no-vectordb --no-consul --no-opensearch
+corewishlib-api create my_service --no-tracing
 corewishlib-api create my_service --minimal
 corewishlib-api create my_service --api-only
 corewishlib-api create my_service --worker
 ```
 
-The generator is full-featured by default. The CLI flags are subtractive, so options like `--no-auth`, `--no-persistence`, `--no-redis`, `--no-rabbitmq`, `--no-minio`, `--no-vectordb`, `--no-consul`, and `--no-opensearch` remove those parts from the scaffold instead of enabling them.
+The generator is full-featured by default. The CLI flags are subtractive, so options like `--no-auth`, `--no-persistence`, `--no-redis`, `--no-rabbitmq`, `--no-minio`, `--no-vectordb`, `--no-consul`, `--no-opensearch`, and `--no-tracing` remove those parts from the scaffold instead of enabling them.
 
 Preset shortcuts are also available:
 
-- `--minimal`: no auth, no persistence, and no optional integrations
+- `--minimal`: no auth, no persistence, no optional integrations, and no tracing
 - `--api-only`: keeps auth and persistence, removes optional integrations
 - `--worker`: keeps persistence plus Redis/RabbitMQ, removes auth-facing and non-worker integrations
 
@@ -116,7 +132,7 @@ The generated template is intentionally backend-focused and excludes AI-specific
 
 - onion architecture with `domain`, `application`, `infrastructure`, and `api`
 - a `src`-layout project structure
-- a FastAPI app factory
+- a FastAPI app factory with OpenTelemetry tracing bootstrap in the lifespan
 - `corewishlib` middleware stack
 - automatic route and websocket registration
 - relational DB setup with SQLAlchemy
@@ -125,6 +141,7 @@ The generated template is intentionally backend-focused and excludes AI-specific
 - persisted refresh-session storage in the database, with optional Redis cache when Redis is enabled
 - role-based authorization helper for FastAPI endpoints
 - example domain entities, repository contracts, DTOs, and application services
+- in-process domain event bus (`EventBus`) in every generated container
 - optional integration bootstrap modules for Redis, RabbitMQ, MinIO, vector DB, Consul, and OpenSearch
 - vector DB bootstrap that supports both Milvus and Weaviate
 - optional Docker and devcontainer scaffolding
@@ -216,6 +233,29 @@ from corewishlib import (
     success_response,
     error_response,
     paginated_response,
+)
+```
+
+The root package also exposes the new modules directly:
+
+```python
+from corewishlib import (
+    # Cache
+    ICacheBackend, CacheService, MemoryBackend, RedisBackend, cached, invalidates,
+    # Events
+    DomainEvent, EventBus, default_bus, on_event,
+    # Pagination
+    PageParams, CursorParams, PageResult, CursorResult,
+    OffsetPaginator, CursorPaginator, paginate_list,
+    # Health
+    IHealthProbe, ProbeResult, ProbeStatus,
+    HealthChecker, HealthReport,
+    DatabaseProbe, RedisProbe, HttpProbe, RabbitMQProbe,
+    # Tracing
+    TracingConfig, setup_tracing, get_tracer, traced, TracingMiddleware,
+    # Kubernetes
+    ServiceConfig, ResourceRequirements, ProbeConfig, HPAConfig, IngressConfig,
+    ManifestGenerator, HelmChartGenerator,
 )
 ```
 
@@ -1446,19 +1486,388 @@ worst = ComponentErrorType.find_most_significant([
 ])
 ```
 
+### Cache
+
+`corewishlib.cache` provides a Redis-backed and in-memory cache with a dependency-inversion boundary (`ICacheBackend`), a `@cached` function decorator, and a `CacheService` for explicit cache operations.
+
+Install the Redis backend dependency with `corewishlib[redis]`. The in-memory backend works without any extra.
+
+#### CacheService
+
+```python
+from corewishlib.cache import CacheService, MemoryBackend
+
+cache = CacheService(MemoryBackend(), default_ttl=300)
+
+await cache.set("user:1", user_data)
+user = await cache.get("user:1")
+
+# get from cache or call factory if missing
+user = await cache.get_or_set("user:1", lambda: db.fetch_user("1"))
+
+# invalidate all keys matching a pattern
+await cache.invalidate("user:*")
+```
+
+#### @cached decorator
+
+```python
+from corewishlib.cache import cached, MemoryBackend
+
+backend = MemoryBackend()
+
+@cached(backend=backend, ttl=60)
+async def get_product(product_id: str) -> dict:
+    return await db.fetch_product(product_id)
+```
+
+#### @invalidates decorator
+
+```python
+from corewishlib.cache import invalidates, MemoryBackend
+
+backend = MemoryBackend()
+
+@invalidates(backend=backend, pattern="cwl:get_product:*")
+async def update_product(product_id: str, data: dict) -> None:
+    await db.update_product(product_id, data)
+```
+
+#### Redis backend
+
+```python
+import redis.asyncio as aioredis
+from corewishlib.cache import CacheService, RedisBackend
+
+client = aioredis.from_url("redis://localhost:6379")
+cache = CacheService(RedisBackend(client, key_prefix="myapp:"), default_ttl=600)
+```
+
+---
+
+### Events
+
+`corewishlib.events` is a lightweight async in-process domain event bus. It follows the Observer pattern and is designed for decoupled domain-event dispatch between application layers.
+
+No extra dependencies required.
+
+#### DomainEvent
+
+```python
+from dataclasses import dataclass
+from corewishlib.events import DomainEvent
+
+@dataclass
+class UserRegistered(DomainEvent):
+    user_id: str
+    email: str
+
+event = UserRegistered(user_id="abc", email="john@example.com")
+print(event.event_id)      # auto-generated UUID
+print(event.occurred_at)   # auto-set UTC datetime
+print(event.event_name)    # "UserRegistered"
+```
+
+#### EventBus
+
+```python
+from corewishlib.events import EventBus
+
+bus = EventBus()
+
+@bus.subscribe(UserRegistered)
+async def send_welcome_email(event: UserRegistered) -> None:
+    await mailer.send(event.email, "Welcome!")
+
+@bus.subscribe(UserRegistered)
+async def create_audit_log(event: UserRegistered) -> None:
+    await audit.log(event.user_id, "registered")
+
+# Publish — both handlers run, errors in one do not block the other
+await bus.publish(UserRegistered(user_id="abc", email="john@example.com"))
+
+# Publish multiple events in sequence
+await bus.publish_all(event1, event2, event3)
+```
+
+#### @on_event decorator (module-level default bus)
+
+```python
+from corewishlib.events import on_event, default_bus
+
+@on_event(UserRegistered)
+async def notify_warehouse(event: UserRegistered) -> None:
+    await warehouse_api.notify(event.user_id)
+
+await default_bus.publish(UserRegistered(user_id="abc", email="john@example.com"))
+```
+
+---
+
+### Pagination
+
+`corewishlib.pagination` provides offset-based and cursor-based pagination models and SQLAlchemy query helpers.
+
+No extra dependencies required.
+
+#### Offset pagination
+
+```python
+from corewishlib.pagination import PageParams, paginate_list
+
+# In-memory list pagination
+params = PageParams(page=2, page_size=10)
+result = paginate_list(all_items, params)
+
+print(result.items)        # items on page 2
+print(result.total)        # total item count
+print(result.total_pages)  # total pages
+print(result.has_next)     # True/False
+print(result.has_prev)     # True/False
+```
+
+#### SQLAlchemy offset pagination
+
+```python
+from corewishlib.pagination import OffsetPaginator, PageParams
+
+paginator = OffsetPaginator()
+result = await paginator.paginate(
+    query=db.query(User).order_by(User.created_at.desc()),
+    params=PageParams(page=1, page_size=20),
+    count_query=db.query(func.count(User.id)),
+    transform=lambda row: UserDTO.from_orm(row),
+)
+```
+
+#### Cursor pagination
+
+```python
+from corewishlib.pagination import CursorPaginator, CursorParams
+from myapp.models import Item
+
+paginator = CursorPaginator(cursor_column=Item.id)
+result = await paginator.paginate(
+    query=db.query(Item).order_by(Item.id),
+    params=CursorParams(cursor=None, page_size=20),
+)
+
+print(result.items)        # current page items
+print(result.next_cursor)  # opaque base64 cursor for the next page
+print(result.has_next)     # True/False
+```
+
+---
+
+### Health
+
+`corewishlib.health` is a pluggable deep health check system. Each `IHealthProbe` implementation checks one dependency. `HealthChecker` runs all probes concurrently and returns a structured `HealthReport`.
+
+HTTP probes require `corewishlib[health]` for `httpx`. Database, Redis, and RabbitMQ probes use the clients you already have.
+
+#### HealthChecker
+
+```python
+from corewishlib.health import HealthChecker, RedisProbe, HttpProbe, ProbeStatus
+
+checker = HealthChecker()
+checker.add(RedisProbe(redis_client))
+checker.add(HttpProbe(name="payments-api", url="https://payments.internal/health"))
+
+report = await checker.check_all()
+print(report.status)   # "healthy" | "degraded" | "unhealthy"
+print(report.to_dict())
+```
+
+#### FastAPI health endpoint
+
+```python
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from corewishlib.health import HealthChecker, RedisProbe, DatabaseProbe, ProbeStatus
+
+checker = HealthChecker()
+checker.add(DatabaseProbe(session_factory=SessionLocal))
+checker.add(RedisProbe(redis_client))
+
+@app.get("/health/deep")
+async def deep_health():
+    report = await checker.check_all()
+    status_code = 200 if report.is_healthy else 503
+    return JSONResponse(report.to_dict(), status_code=status_code)
+```
+
+#### Custom probe
+
+```python
+from corewishlib.health import IHealthProbe, ProbeResult, ProbeStatus
+
+class S3Probe:
+    name = "s3"
+
+    def __init__(self, bucket_name: str):
+        self._bucket = bucket_name
+
+    async def check(self) -> ProbeResult:
+        try:
+            # perform a lightweight S3 head-bucket call
+            await s3_client.head_bucket(Bucket=self._bucket)
+            return ProbeResult(name=self.name, status=ProbeStatus.HEALTHY)
+        except Exception as exc:
+            return ProbeResult(name=self.name, status=ProbeStatus.UNHEALTHY, message=str(exc))
+
+checker.add(S3Probe("my-bucket"))
+```
+
+---
+
+### Tracing
+
+`corewishlib.tracing` wraps OpenTelemetry to provide distributed tracing with minimal boilerplate. Requires `corewishlib[tracing]` for the OpenTelemetry SDK and OTLP exporter. The module degrades gracefully if the packages are not installed.
+
+#### setup_tracing
+
+Call once at application startup before the first request:
+
+```python
+from corewishlib.tracing import TracingConfig, setup_tracing
+
+setup_tracing(TracingConfig(
+    service_name="order-service",
+    service_version="1.2.0",
+    otlp_endpoint="http://jaeger:4317",
+    enabled=True,
+))
+```
+
+#### @traced decorator
+
+```python
+from corewishlib.tracing import traced
+
+@traced(attributes={"db.system": "postgresql"})
+async def fetch_order(order_id: str) -> dict:
+    return await db.get_order(order_id)
+
+# Works on sync functions too
+@traced(span_name="heavy-computation")
+def compute_score(data: list) -> float:
+    ...
+```
+
+#### TracingMiddleware (FastAPI)
+
+```python
+from corewishlib.tracing import TracingMiddleware
+
+app.add_middleware(TracingMiddleware, tracer_name="order-service", inject_header=True)
+# Adds X-Trace-Id header to every response automatically
+```
+
+#### Disable tracing for tests
+
+```python
+setup_tracing(TracingConfig(service_name="my-svc", enabled=False))
+```
+
+---
+
+### Kubernetes
+
+`corewishlib.kubernetes` generates production-ready Kubernetes manifests and complete Helm charts from a single `ServiceConfig` dataclass. Requires `corewishlib[kubernetes]` for PyYAML.
+
+#### ManifestGenerator
+
+```python
+from corewishlib.kubernetes import (
+    ServiceConfig, IngressConfig, HPAConfig, ManifestGenerator
+)
+
+config = ServiceConfig(
+    name="user-service",
+    image="registry.example.com/user-service",
+    tag="1.0.0",
+    port=8080,
+    replicas=2,
+    namespace="production",
+    env={"DATABASE_URL": "postgresql://...", "LOG_LEVEL": "INFO"},
+    ingress=IngressConfig(
+        enabled=True,
+        host="api.example.com",
+        tls_enabled=True,
+        tls_secret_name="api-tls",
+    ),
+)
+
+gen = ManifestGenerator(config)
+manifests = gen.all()
+# keys: "deployment", "service", "hpa", "ingress"
+
+import yaml
+for name, doc in manifests.items():
+    print(yaml.dump(doc))
+```
+
+#### HelmChartGenerator
+
+```python
+from corewishlib.kubernetes import HelmChartGenerator, ServiceConfig
+
+config = ServiceConfig(
+    name="user-service",
+    image="registry.example.com/user-service",
+    tag="1.0.0",
+    port=8080,
+)
+
+gen = HelmChartGenerator(config)
+chart_path = gen.generate(output_dir="./charts")
+# Creates: ./charts/user-service/
+#   Chart.yaml
+#   values.yaml
+#   templates/deployment.yaml
+#   templates/service.yaml
+#   templates/hpa.yaml
+#   templates/_helpers.tpl
+```
+
+#### Resource tuning
+
+```python
+from corewishlib.kubernetes import ServiceConfig, ResourceRequirements, ProbeConfig
+
+config = ServiceConfig(
+    name="worker",
+    image="registry.example.com/worker",
+    tag="2.0.0",
+    port=8080,
+    resources=ResourceRequirements(
+        cpu_request="250m", cpu_limit="1000m",
+        memory_request="256Mi", memory_limit="1Gi",
+    ),
+    liveness_probe=ProbeConfig(path="/health", port=8080, initial_delay_seconds=30),
+    readiness_probe=ProbeConfig(path="/ready", port=8080, initial_delay_seconds=10),
+)
+```
+
+---
+
 ## Optional Dependency Map
 
 | Module | Extra |
 | --- | --- |
 | `config`, `exceptions`, `helpers`, `utils`, `enums`, `deduplication`, `process`, `profiler`, `coordinator` | core install |
 | `project_generator` | core install |
+| `cache` (MemoryBackend), `events`, `pagination` | core install |
 | `auth` | `auth` |
 | `responses`, `middlewares`, `routing` | `fastapi` |
+| `tracing.TracingMiddleware` | `fastapi` |
 | `database` | `database` or `postgres` |
 | database migration helpers | `migrations` |
 | PostgreSQL driver support | `postgres` |
 | `messaging.rabbitmq` | `rabbitmq` |
 | `messaging.redis` | `redis` |
+| `cache` (RedisBackend) | `redis` |
 | `storage.MinioService`, `storage.MinioSyncService` | `minio` |
 | `storage.VectorDBService`, `storage.MilvusVectorDBService` | `vectordb` |
 | `storage.WeaviateVectorDBService` | `weaviate` or `vectordb` |
@@ -1466,6 +1875,9 @@ worst = ComponentErrorType.find_most_significant([
 | AES crypto | `crypto` |
 | Consul discovery | `consul` |
 | Brotli response compression | `compression` |
+| `tracing` (OTLP exporter + SDK) | `tracing` |
+| `kubernetes` (Helm chart generator) | `kubernetes` |
+| `health.HttpProbe` | `health` |
 
 ## Practical Notes
 

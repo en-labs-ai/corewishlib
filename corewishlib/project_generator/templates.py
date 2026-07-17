@@ -14,7 +14,7 @@ Placeholders replaced by the generator:
 
 from textwrap import dedent
 
-COREWISHLIB_TEMPLATE_VERSION = "3.0.0"
+COREWISHLIB_TEMPLATE_VERSION = "3.0.1"
 
 
 # ---------------------------------------------------------------------------

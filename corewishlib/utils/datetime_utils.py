@@ -10,6 +10,15 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def utc_now_naive() -> datetime:
+    """Return the current UTC datetime without tzinfo.
+
+    Use this for values stored in databases whose DateTime columns are not
+    timezone-aware, so stored values and comparisons stay consistent.
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def utc_now_iso() -> str:
     """Return the current UTC datetime as an ISO 8601 string."""
     return datetime.now(timezone.utc).isoformat()

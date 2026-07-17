@@ -9,7 +9,6 @@ from starlette.responses import JSONResponse
 from typing import List, Callable, Optional, Set
 from datetime import datetime, timezone
 
-from loguru import logger
 
 
 class AuthMiddleware(BaseHTTPMiddleware):

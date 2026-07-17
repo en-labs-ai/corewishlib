@@ -5,6 +5,7 @@ from corewishlib.middlewares.exception_handler import ExceptionHandlerMiddleware
 from corewishlib.middlewares.health import HealthCheckMiddleware
 from corewishlib.middlewares.logging import LoggingMiddleware
 from corewishlib.middlewares.rate_limit import RateLimitMiddleware
+from corewishlib.middlewares.request_id import RequestIDMiddleware, get_request_id
 from corewishlib.middlewares.stack import MiddlewareStack
 
 __all__ = [
@@ -15,5 +16,7 @@ __all__ = [
     "HealthCheckMiddleware",
     "LoggingMiddleware",
     "RateLimitMiddleware",
+    "RequestIDMiddleware",
+    "get_request_id",
     "MiddlewareStack",
 ]

@@ -9,7 +9,6 @@ Usage:
 
 import asyncio
 import ast
-from typing import Optional, List
 
 from loguru import logger
 from corewishlib.resilience.backoff import exponential_backoff

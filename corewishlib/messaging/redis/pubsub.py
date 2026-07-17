@@ -8,12 +8,11 @@ Usage:
 
 import asyncio
 import time
-from typing import Optional, Callable, List
 
 from loguru import logger
 
 try:
-    import redis.asyncio as redis_async
+    import redis.asyncio  # noqa: F401  (availability probe only)
     REDIS_AVAILABLE = True
 except ImportError:
     REDIS_AVAILABLE = False
@@ -66,8 +65,6 @@ class RedisPubSubManager:
 
             except asyncio.TimeoutError:
                 continue
-            except Exception:
-                raise
             finally:
                 await asyncio.sleep(0.01)
 
@@ -93,7 +90,7 @@ class RedisPubSubManager:
                     retry_count = 0
                     await self._reader(pubsub)
 
-            except Exception as e:
+            except Exception:
                 retry_count += 1
                 delay = base_delay * (2 ** min(retry_count - 1, 5))
                 logger.error(f"Redis connection lost for {self.project_name}. Retry {retry_count}/{self.max_retries} in {delay}s...")

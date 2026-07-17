@@ -4,7 +4,7 @@ Database health probe — runs a lightweight SELECT 1 to verify connectivity.
 
 from __future__ import annotations
 
-from corewishlib.health.probe import IHealthProbe, ProbeResult, ProbeStatus, TimedProbe
+from corewishlib.health.probe import ProbeResult, ProbeStatus, TimedProbe
 
 
 class DatabaseProbe(TimedProbe):
@@ -18,9 +18,10 @@ class DatabaseProbe(TimedProbe):
     async def check(self) -> ProbeResult:
         async def _inner():
             try:
-                session = self._factory()
-                session.execute("SELECT 1")
-                session.close()
+                from sqlalchemy import text
+
+                with self._factory() as session:
+                    session.execute(text("SELECT 1"))
                 return ProbeResult(name=self.name, status=ProbeStatus.HEALTHY)
             except Exception as exc:
                 return ProbeResult(name=self.name, status=ProbeStatus.UNHEALTHY, message=str(exc))

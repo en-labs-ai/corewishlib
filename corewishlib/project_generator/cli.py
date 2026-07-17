@@ -1,6 +1,7 @@
 """CLI entry point for the corewishlib project generator."""
 
 import argparse
+import os
 from pathlib import Path
 
 from corewishlib.project_generator.generator import generate_project
@@ -88,6 +89,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Use presets for shortcuts or --no-* flags to remove features selectively."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"corewishlib-api {_corewishlib_version()}",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -201,6 +207,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _corewishlib_version() -> str:
+    from corewishlib import __version__
+
+    return __version__
+
+
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -216,12 +228,17 @@ def main(argv=None) -> int:
             include_devcontainer=args.devcontainer,
             **feature_flags,
         )
+        copy_cmd = "copy" if os.name == "nt" else "cp"
         print(f"Project created at: {target}")
         print("Next steps:")
         print(f"  cd {target}")
-        print("  copy .env.example .env")
-        print("  python -m pip install -e .")
+        print(f"  {copy_cmd} .env.example .env")
+        print("  python -m pip install -e .[dev]")
+        if feature_flags["include_persistence"]:
+            print("  python scripts/manage_db.py upgrade")
+            print("  python scripts/manage_db.py seed")
         print("  uvicorn main:app --reload")
+        print("Then open http://127.0.0.1:8000/docs — and run `pytest` to check the scaffold.")
         return 0
 
     parser.error(f"Unsupported command: {args.command}")

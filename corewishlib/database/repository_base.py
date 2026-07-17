@@ -7,12 +7,14 @@ Usage:
             super().__init__(session, User)
 """
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Generic, List, Optional, Type, TypeVar
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from loguru import logger
+
+from corewishlib.utils import utc_now_naive
 
 T = TypeVar("T")
 
@@ -134,14 +136,14 @@ class RepositoryBase(Generic[T]):
         entity.error_message = error_message
 
         if not success and not is_finished and hasattr(entity, "next_retry_at"):
-            entity.last_retry_at = datetime.utcnow()
-            entity.next_retry_at = datetime.utcnow() + timedelta(hours=retry_delay_hours)
+            entity.last_retry_at = utc_now_naive()
+            entity.next_retry_at = utc_now_naive() + timedelta(hours=retry_delay_hours)
 
         self.session.commit()
         return entity
 
     def get_next_unprocessed(self, order_column: Optional[Any] = None) -> Optional[T]:
-        now = datetime.utcnow()
+        now = utc_now_naive()
         query = self.session.query(self.model_class).filter(
             and_(
                 self.model_class.is_finished.is_(False),
@@ -158,7 +160,7 @@ class RepositoryBase(Generic[T]):
         return query.first()
 
     def get_failed_for_retry(self) -> List[T]:
-        now = datetime.utcnow()
+        now = utc_now_naive()
         return (
             self.session.query(self.model_class)
             .filter(and_(

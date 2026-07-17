@@ -16,6 +16,7 @@ The package is intentionally split into focused modules, so you can install only
 - [Top-Level Imports](#top-level-imports)
 - [Module Documentation](#module-documentation)
   - [Cache](#cache)
+  - [CQRS](#cqrs)
   - [Events](#events)
   - [Pagination](#pagination)
   - [Health](#health)
@@ -37,7 +38,7 @@ The package is intentionally split into focused modules, so you can install only
 - `messaging.rabbitmq`: RabbitMQ publisher, consumer base class, and settings DTO
 - `messaging.redis`: Redis Sentinel helpers, Pub/Sub manager, and scan helpers
 - `storage`: async MinIO service, sync MinIO service, and generic vector database wrappers for Milvus and Weaviate
-- `middlewares`: FastAPI/Starlette middlewares for auth, CORS, compression, logging, health, rate limiting, and exception handling
+- `middlewares`: FastAPI/Starlette middlewares for auth, CORS, compression, logging, health, rate limiting, request-id correlation, and exception handling
 - `resilience`: backoff decorator, circuit breaker, and retry queue
 - `crypto`: AES encryption helper
 - `process`: multiprocessing manager and health tracker
@@ -47,10 +48,11 @@ The package is intentionally split into focused modules, so you can install only
 - `dto`: event, response, and MassTransit DTOs
 - `helpers`: async, file, web, conversion, network, signal, and FPS helpers
 - `deduplication`: time-window duplicate suppression
-- `utils`: UTC datetime helpers
+- `utils`: UTC datetime helpers (aware and naive-UTC for database columns)
 - `enums`: shared status and component enums
 - `project_generator`: CLI scaffold for onion-architecture FastAPI services
 - `cache`: Redis and in-memory cache with `@cached` decorator, `ICacheBackend` protocol, and TTL management
+- `cqrs`: `Command`/`Query` markers and an async `Mediator` for one-handler-per-use-case dispatch (MediatR style)
 - `events`: async in-process domain event bus with `@on_event` decorator (Observer / DDD pattern)
 - `pagination`: offset and cursor pagination with `PageParams`, `PageResult`, and SQLAlchemy helpers
 - `health`: pluggable deep health probe system — database, Redis, HTTP, and RabbitMQ probes with `HealthChecker`
@@ -131,20 +133,26 @@ Preset shortcuts are also available:
 The generated template is intentionally backend-focused and excludes AI-specific code. It includes:
 
 - onion architecture with `domain`, `application`, `infrastructure`, and `api`
-- a `src`-layout project structure
+- CQRS application layer grouped per entity (`application/<entity>/commands` and `application/<entity>/queries`), one handler per use case, dispatched through `corewishlib.cqrs.Mediator`
+- full CRUD example use cases (create/get/list/update/delete) ready to copy for new entities
+- .NET-style service ports: interfaces in `application/common`, concrete adapters in `infrastructure/services` (with an `IEmailSender` example)
+- a `src`-layout project structure with comments and docstrings throughout
 - a FastAPI app factory with OpenTelemetry tracing bootstrap in the lifespan
-- `corewishlib` middleware stack
+- `corewishlib` middleware stack, including `X-Request-ID` correlation on every response
 - automatic route and websocket registration
-- relational DB setup with SQLAlchemy
+- relational DB setup in modern SQLAlchemy 2.0 style (`DeclarativeBase`, `Mapped`, `select()`)
 - JWT auth with register/login/refresh/logout/current-user endpoints
 - Alembic migrations and seed command scaffold
 - persisted refresh-session storage in the database, with optional Redis cache when Redis is enabled
 - role-based authorization helper for FastAPI endpoints
-- example domain entities, repository contracts, DTOs, and application services
+- example domain entities, repository contracts, DTOs, and command/query handlers
 - in-process domain event bus (`EventBus`) in every generated container
+- a ready-to-run pytest suite (isolated test client, throwaway SQLite database)
+- `ruff` and `pytest` configuration plus a `dev` extra (`pip install -e .[dev]`)
+- a feature-aware `README.md` documenting structure, endpoints, and commands
 - optional integration bootstrap modules for Redis, RabbitMQ, MinIO, vector DB, Consul, and OpenSearch
 - vector DB bootstrap that supports both Milvus and Weaviate
-- optional Docker and devcontainer scaffolding
+- optional Docker (python:3.12-slim) and devcontainer scaffolding
 
 Generated project shape:
 
@@ -153,6 +161,9 @@ my_service/
   main.py
   pyproject.toml
   .env.example
+  alembic/
+  scripts/
+  tests/
   src/my_service/
     api/
     application/
@@ -217,6 +228,7 @@ from corewishlib import (
     ComponentErrorType,
     utc_now,
     utc_now_iso,
+    utc_now_naive,
     utc_timestamp,
 )
 ```
@@ -242,6 +254,8 @@ The root package also exposes the new modules directly:
 from corewishlib import (
     # Cache
     ICacheBackend, CacheService, MemoryBackend, RedisBackend, cached, invalidates,
+    # CQRS
+    Command, Query, Mediator,
     # Events
     DomainEvent, EventBus, default_bus, on_event,
     # Pagination
@@ -1053,6 +1067,7 @@ from corewishlib.middlewares import (
     HealthCheckMiddleware,
     LoggingMiddleware,
     RateLimitMiddleware,
+    RequestIDMiddleware,
 )
 
 app.add_middleware(HealthCheckMiddleware, path="/health", service_name="orders-api", version="1.0.0")
@@ -1062,15 +1077,31 @@ app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])
 app.add_middleware(AuthMiddleware, api_keys=["secret-key"])
 app.add_middleware(RateLimitMiddleware, requests_per_minute=60)
 app.add_middleware(CompressionMiddleware, minimum_size=500)
+app.add_middleware(RequestIDMiddleware)
 ```
 
 Middleware behavior summary:
 
 - `AuthMiddleware`: accepts API key from configured header, `Authorization: Bearer ...`, or `api_key` query parameter
 - `HealthCheckMiddleware`: intercepts the health path and returns service metadata with uptime
-- `RateLimitMiddleware`: in-memory token bucket per client IP
+- `RateLimitMiddleware`: in-memory token bucket per client IP with idle-bucket eviction and a `Retry-After` header on 429
 - `CompressionMiddleware`: prefers Brotli when accepted, falls back to gzip
-- `ExceptionHandlerMiddleware`: converts common exceptions into structured JSON responses
+- `ExceptionHandlerMiddleware`: converts common exceptions into structured JSON responses (custom handlers may be sync or async)
+- `RequestIDMiddleware`: reuses or generates an `X-Request-ID` per request, echoes it on the response, and exposes it anywhere in the call stack
+
+#### Request ID / Correlation
+
+`RequestIDMiddleware` is enabled by default in `MiddlewareStack.apply` (disable with `request_id=False`). The current ID is available from any code running inside a request:
+
+```python
+from loguru import logger
+from corewishlib.middlewares import get_request_id
+
+async def charge_order(order_id: str):
+    logger.info(f"[{get_request_id()}] charging order {order_id}")
+```
+
+Incoming `X-Request-ID` headers are propagated unchanged, so correlation IDs survive across service hops.
 
 ### Resilience
 
@@ -1464,9 +1495,10 @@ for _ in range(1000):
 ### Utils
 
 ```python
-from corewishlib.utils import utc_now, utc_now_iso, utc_timestamp
+from corewishlib.utils import utc_now, utc_now_iso, utc_now_naive, utc_timestamp
 
-print(utc_now())
+print(utc_now())        # timezone-aware UTC datetime
+print(utc_now_naive())  # naive UTC datetime — for DateTime columns without timezone
 print(utc_now_iso())
 print(utc_timestamp())
 ```
@@ -1542,6 +1574,64 @@ from corewishlib.cache import CacheService, RedisBackend
 client = aioredis.from_url("redis://localhost:6379")
 cache = CacheService(RedisBackend(client, key_prefix="myapp:"), default_ttl=600)
 ```
+
+---
+
+### CQRS
+
+`corewishlib.cqrs` provides the building blocks for command/query segregation: `Command` and `Query` marker base classes plus an async `Mediator` that routes each message to its single registered handler — the same pattern as .NET's MediatR.
+
+No extra dependencies required.
+
+```python
+from dataclasses import dataclass
+
+from corewishlib.cqrs import Command, Query, Mediator
+
+
+@dataclass
+class CreateOrderCommand(Command):
+    product_id: str
+    quantity: int
+
+
+@dataclass
+class GetOrderQuery(Query):
+    order_id: str
+
+
+class CreateOrderHandler:
+    def __init__(self, repository):
+        self._repository = repository
+
+    async def handle(self, command: CreateOrderCommand) -> str:
+        return await self._repository.add(command.product_id, command.quantity)
+
+
+class GetOrderHandler:
+    def __init__(self, repository):
+        self._repository = repository
+
+    async def handle(self, query: GetOrderQuery) -> dict | None:
+        return await self._repository.get(query.order_id)
+
+
+mediator = Mediator()
+mediator.register(CreateOrderCommand, CreateOrderHandler(repo))
+mediator.register(GetOrderQuery, GetOrderHandler(repo))
+
+order_id = await mediator.send(CreateOrderCommand(product_id="p1", quantity=2))
+order = await mediator.send(GetOrderQuery(order_id=order_id))
+```
+
+Behavior:
+
+- exactly one handler per message type — `register()` raises `ValueError` on duplicates
+- `send()` raises `LookupError` when no handler is registered for the message type
+- a handler is any object with an async `handle(message)` method, or an async callable
+- `mediator.registered_types` lists registered message types (useful for startup assertions)
+
+The project generator uses this module for its application layer: routes build command/query messages and send them through the mediator, keeping the HTTP layer free of business logic.
 
 ---
 
@@ -1858,7 +1948,7 @@ config = ServiceConfig(
 | --- | --- |
 | `config`, `exceptions`, `helpers`, `utils`, `enums`, `deduplication`, `process`, `profiler`, `coordinator` | core install |
 | `project_generator` | core install |
-| `cache` (MemoryBackend), `events`, `pagination` | core install |
+| `cache` (MemoryBackend), `cqrs`, `events`, `pagination` | core install |
 | `auth` | `auth` |
 | `responses`, `middlewares`, `routing` | `fastapi` |
 | `tracing.TracingMiddleware` | `fastapi` |

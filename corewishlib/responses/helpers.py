@@ -2,7 +2,7 @@
 Generic response helper functions.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from .models import DataResponse, PaginatedResponse
 
 

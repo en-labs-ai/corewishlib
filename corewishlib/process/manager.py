@@ -10,9 +10,7 @@ Usage:
 """
 
 import multiprocessing
-import signal
-import time
-from typing import Callable, Dict, Any, Optional
+from typing import Callable, Dict, Any
 
 from loguru import logger
 

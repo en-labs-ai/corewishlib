@@ -4,7 +4,6 @@ Network utility functions.
 
 import re
 import socket
-from loguru import logger
 
 
 def get_local_ip():

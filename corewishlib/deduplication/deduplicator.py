@@ -11,7 +11,7 @@ Usage:
 
 import time
 import threading
-from typing import Dict, Tuple
+from typing import Dict
 from loguru import logger
 
 

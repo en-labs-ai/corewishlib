@@ -12,7 +12,7 @@ Usage:
 import asyncio
 import functools
 import time
-from typing import Any, Callable, Optional, Tuple, Type
+from typing import Callable, Optional, Tuple, Type
 
 from loguru import logger
 

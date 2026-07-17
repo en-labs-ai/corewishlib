@@ -3,7 +3,7 @@ OpenSearch Logging Configuration.
 """
 
 import socket
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass

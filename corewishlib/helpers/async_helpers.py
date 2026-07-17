@@ -43,7 +43,9 @@ def create_task(coro: Coroutine) -> asyncio.Task:
     try:
         return asyncio.create_task(coro)
     except RuntimeError:
-        loop = asyncio.get_event_loop()
+        # No running loop: create one so the task can be scheduled on it.
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
         return loop.create_task(coro)
 
 
@@ -51,14 +53,17 @@ def run_async(coro: Coroutine) -> Any:
     """
     Run a coroutine from synchronous code.
 
-    If an event loop is already running, schedules via
-    ``loop.create_task``; otherwise creates a new loop.
+    If no event loop is running, the coroutine is run to completion and its
+    return value is returned. If a loop is already running, the coroutine is
+    scheduled and the pending ``asyncio.Task`` is returned instead (the value
+    is not awaited to avoid blocking the running loop).
 
     Args:
         coro: A coroutine object.
 
     Returns:
-        The coroutine's return value.
+        The coroutine's return value, or an ``asyncio.Task`` when called
+        while an event loop is already running.
     """
     try:
         loop = asyncio.get_running_loop()

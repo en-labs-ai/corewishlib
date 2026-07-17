@@ -12,6 +12,7 @@ from corewishlib.middlewares.exception_handler import ExceptionHandlerMiddleware
 from corewishlib.middlewares.health import HealthCheckMiddleware
 from corewishlib.middlewares.logging import LoggingMiddleware
 from corewishlib.middlewares.rate_limit import RateLimitMiddleware
+from corewishlib.middlewares.request_id import RequestIDMiddleware
 
 
 class MiddlewareStack:
@@ -42,6 +43,8 @@ class MiddlewareStack:
         rate_limit: bool = False, rate_limit_rpm: int = 60,
         # Compression
         compression: bool = False, compression_min_size: int = 500,
+        # Request ID / correlation
+        request_id: bool = True, request_id_header: str = "X-Request-ID",
     ):
         """Apply middlewares in correct order (outermost -> innermost)."""
 
@@ -64,3 +67,7 @@ class MiddlewareStack:
         if health:
             app.add_middleware(HealthCheckMiddleware, path=health_path,
                                service_name=service_name, version=service_version)
+        if request_id:
+            # Added last so it is outermost: every response (including health
+            # and error responses) carries the correlation header.
+            app.add_middleware(RequestIDMiddleware, header_name=request_id_header)

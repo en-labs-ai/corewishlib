@@ -9,12 +9,11 @@ Usage:
         name = Column(String, nullable=False)
 """
 
-from datetime import datetime
-from typing import Any
-
 from sqlalchemy import Boolean, Column, DateTime, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import declarative_base
+
+from corewishlib.utils import utc_now_naive
 
 try:
     from uuid6 import uuid7 as default_uuid
@@ -48,8 +47,8 @@ class BaseModel(Base):
 class TimestampMixin:
     """Mixin that adds ``created_at`` and ``updated_at`` columns."""
 
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=True)
+    created_at = Column(DateTime, default=utc_now_naive, nullable=False)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=True)
 
 
 class SoftDeleteMixin:
@@ -60,7 +59,7 @@ class SoftDeleteMixin:
 
     def soft_delete(self) -> None:
         self.is_deleted = True
-        self.deleted_at = datetime.utcnow()
+        self.deleted_at = utc_now_naive()
 
     def restore(self) -> None:
         self.is_deleted = False

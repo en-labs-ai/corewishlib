@@ -35,7 +35,6 @@ class BaseCoordinator(ABC):
 
     def __init__(self):
         self.running = False
-        self._loop: asyncio.AbstractEventLoop = None
 
     @abstractmethod
     async def initialize(self):

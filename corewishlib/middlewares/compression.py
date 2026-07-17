@@ -5,7 +5,7 @@ Supports gzip and brotli compression with configurable thresholds.
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import StreamingResponse, Response
+from starlette.responses import Response
 from gzip import compress
 from typing import List
 
@@ -24,7 +24,10 @@ class CompressionMiddleware(BaseHTTPMiddleware):
         ]
 
     def _should_compress(self, request: Request, response: Response) -> bool:
-        if isinstance(response, StreamingResponse) and not response.headers.get("content-length"):
+        # A body iterator without content-length means a true streaming response —
+        # don't buffer those. (call_next always returns an iterator-based response,
+        # but buffered ones carry content-length.)
+        if getattr(response, "body_iterator", None) is not None and not response.headers.get("content-length"):
             return False
         if any(p in request.url.path for p in self.excluded_paths):
             return False
@@ -59,12 +62,13 @@ class CompressionMiddleware(BaseHTTPMiddleware):
         return compress(content, compresslevel=self.compression_level)
 
     async def _read_body(self, response: Response) -> bytes:
-        if isinstance(response, StreamingResponse):
+        body_iterator = getattr(response, "body_iterator", None)
+        if body_iterator is not None:
             chunks = []
-            async for chunk in response.body_iterator:
+            async for chunk in body_iterator:
                 chunks.append(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
             return b"".join(chunks)
-        return await response.render()
+        return response.body
 
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)

@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+import inspect
 import traceback
 
 from corewishlib.exceptions import CommonException
@@ -36,7 +37,10 @@ class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
         except Exception as exc:
             for exc_type, handler in self.custom_handlers.items():
                 if isinstance(exc, exc_type):
-                    return handler(exc, request)
+                    result = handler(exc, request)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return result
             return self._handle(exc, str(request.url))
 
     def _handle(self, exc: Exception, path: str) -> JSONResponse:

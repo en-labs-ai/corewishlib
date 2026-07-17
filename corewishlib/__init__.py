@@ -6,7 +6,7 @@ database ORM, messaging (RabbitMQ/Redis), object storage (MinIO), vector DB (Mil
 middlewares, resilience patterns, service discovery, encryption, profiling, and more.
 """
 
-__version__ = "2.2.0"
+__version__ = "3.0.0"
 
 # ---------- Configuration ----------
 from corewishlib.config import SettingsLoader, get_app_settings
@@ -73,6 +73,9 @@ except ImportError:
 # ---------- Cache ----------
 from corewishlib.cache import ICacheBackend, CacheService, KeyBuilder, cached, invalidates, MemoryBackend, RedisBackend
 
+# ---------- CQRS ----------
+from corewishlib.cqrs import Command, Query, Mediator
+
 # ---------- Events ----------
 from corewishlib.events import DomainEvent, EventBus, default_bus, on_event
 
@@ -118,6 +121,8 @@ __all__ = [
     "PaginatedResponse", "success_response", "error_response", "paginated_response",
     # Cache
     "ICacheBackend", "CacheService", "KeyBuilder", "cached", "invalidates", "MemoryBackend", "RedisBackend",
+    # CQRS
+    "Command", "Query", "Mediator",
     # Events
     "DomainEvent", "EventBus", "default_bus", "on_event",
     # Pagination

@@ -11,14 +11,21 @@ Usage:
 import random
 from typing import List, Optional, Dict, Any
 
-import consul
 from loguru import logger
+
+try:
+    import consul
+    CONSUL_AVAILABLE = True
+except ImportError:
+    CONSUL_AVAILABLE = False
 
 
 class ConsulService:
     """Consul service discovery and KV store client."""
 
-    def __init__(self, host: str = "localhost", port: int = 8500, token: str = None):
+    def __init__(self, host: str = "localhost", port: int = 8500, token: Optional[str] = None):
+        if not CONSUL_AVAILABLE:
+            raise ImportError("python-consul is not installed. Install with: pip install corewishlib[consul]")
         self.client = consul.Consul(host=host, port=port, token=token)
         logger.info(f"Consul client connected to {host}:{port}")
 

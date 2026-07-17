@@ -68,8 +68,6 @@ def authorized_route(
         async def admin_only():
             return {"ok": True}
     """
-    merged_dependencies = list(route_kwargs.pop("dependencies", []))
-    if dependencies:
-        merged_dependencies.extend(list(dependencies))
+    merged_dependencies = list(dependencies or [])
     merged_dependencies.append(authorize(current_user_dependency, roles=roles))
     return route_factory(*route_args, dependencies=merged_dependencies, **route_kwargs)

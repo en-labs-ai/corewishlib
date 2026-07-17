@@ -9,7 +9,7 @@ Usage:
 
 from collections import deque
 from datetime import datetime
-from typing import List, Callable, Optional
+from typing import List, Callable
 from loguru import logger
 
 

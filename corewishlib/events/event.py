@@ -6,6 +6,7 @@ They are named in past tense (UserCreated, OrderShipped).
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -41,7 +42,6 @@ class DomainEvent:
         return type(self).__name__
 
     def to_dict(self) -> Dict[str, Any]:
-        import dataclasses
         data = dataclasses.asdict(self)
         data["event_name"] = self.event_name
         data["occurred_at"] = self.occurred_at.isoformat()

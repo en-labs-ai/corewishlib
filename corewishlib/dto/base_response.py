@@ -3,7 +3,7 @@ Base Response DTO for service-to-service communication.
 Simple dict-based response wrapper for non-HTTP contexts.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional, Dict, Any
 
 

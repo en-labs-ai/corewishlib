@@ -5,7 +5,6 @@ These are the primary developer-facing API for function-level caching.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 from typing import Callable, Optional
 

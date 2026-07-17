@@ -4,7 +4,9 @@ Redis health probe — calls PING and optionally measures latency.
 
 from __future__ import annotations
 
-from corewishlib.health.probe import IHealthProbe, ProbeResult, ProbeStatus, TimedProbe
+import asyncio
+
+from corewishlib.health.probe import ProbeResult, ProbeStatus, TimedProbe
 
 
 class RedisProbe(TimedProbe):
@@ -17,8 +19,6 @@ class RedisProbe(TimedProbe):
         self.name = probe_name
 
     async def check(self) -> ProbeResult:
-        import asyncio
-
         async def _inner():
             try:
                 if asyncio.iscoroutinefunction(self._client.ping):

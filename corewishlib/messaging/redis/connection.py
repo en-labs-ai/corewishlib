@@ -8,23 +8,20 @@ Usage:
 
 from loguru import logger
 
-from corewishlib.resilience.backoff import exponential_backoff
-
 try:
-    import redis
+    from redis.asyncio.client import Redis
     from redis.asyncio.sentinel import Sentinel
     REDIS_AVAILABLE = True
 except ImportError:
     REDIS_AVAILABLE = False
 
 
-async def get_redis_sentinel_client(config, max_retries=float('inf')):
+async def get_redis_sentinel_client(config):
     """
     Create a Redis Sentinel client and discover the master.
 
     Args:
         config: Dict with ``sentinels``, ``service_name``, ``password``, ``decode_responses``.
-        max_retries: Max retry attempts.
 
     Returns:
         Tuple of (sentinel_client, master_redis_client).
@@ -51,9 +48,8 @@ async def get_redis_master_client(sentinel_client, service_name):
         raise ImportError("redis is not installed")
 
     try:
-        import redis.asyncio.client
         master_address, master_port = await sentinel_client.discover_master(service_name)
-        return await redis.asyncio.client.Redis(
+        return await Redis(
             host=master_address, port=master_port, decode_responses=True
         )
     except Exception as e:

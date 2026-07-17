@@ -5,7 +5,7 @@ Pagination data models — pure value objects, no framework dependencies.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Generic, List, Optional, TypeVar
 
 T = TypeVar("T")

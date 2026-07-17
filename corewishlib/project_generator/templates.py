@@ -1,18 +1,25 @@
-"""Template definitions for the corewishlib project generator."""
+"""Template definitions for the corewishlib project generator.
+
+Every file of the generated project is defined exactly once: static files as
+plain strings, feature-dependent files through small ``_render_*`` functions.
+``get_templates()`` assembles the final ``{relative_path: content}`` mapping
+based on the feature flags passed by the CLI.
+
+Placeholders replaced by the generator:
+    __PROJECT_NAME__   - project directory / distribution name
+    __PACKAGE_NAME__   - importable python package name
+    __SERVICE_NAME__   - human-readable service title
+    __TEMPLATE_VARIANT__ - preset name used during generation
+"""
 
 from textwrap import dedent
-from typing import Dict
+
+COREWISHLIB_TEMPLATE_VERSION = "3.0.0"
 
 
-COREWISHLIB_TEMPLATE_VERSION = "2.2.0"
-
-
-def _indent_lines(lines: list[str], spaces: int = 0) -> str:
-    if not lines:
-        return ""
-    prefix = " " * spaces
-    return "\n".join(f"{prefix}{line}" if line else "" for line in lines)
-
+# ---------------------------------------------------------------------------
+# Configuration files (.env.example / settings.py / pyproject.toml)
+# ---------------------------------------------------------------------------
 
 def _render_env_example(
     include_persistence: bool,
@@ -23,9 +30,11 @@ def _render_env_example(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
-    include_tracing: bool = True,
+    include_tracing: bool,
 ) -> str:
+    """Documented .env template mirroring the Settings class."""
     lines = [
+        "# --- Application ---",
         "APP_NAME=__SERVICE_NAME__",
         "APP_VERSION=0.1.0",
         "DEBUG=true",
@@ -34,18 +43,22 @@ def _render_env_example(
         "API_PREFIX=/api/v1",
         "LOG_LEVEL=INFO",
         "LOG_DIR=logs",
+        "# Comma-separated list of allowed origins, or * for any origin.",
         "CORS_ORIGINS=*",
         "RATE_LIMIT_RPM=120",
     ]
     if include_persistence:
-        lines.extend([
+        lines += [
             "",
+            "# --- Database ---",
             "DATABASE_URL=sqlite:///./__PACKAGE_NAME__.db",
-        ])
+        ]
     if include_auth:
-        lines.extend([
+        lines += [
             "",
-            "AUTH_JWT_SECRET_KEY=change-this-in-development",
+            "# --- Auth / JWT ---",
+            "# Change the secret before deploying anywhere shared.",
+            "AUTH_JWT_SECRET_KEY=change-this-development-only-secret-0123456789",
             "AUTH_JWT_ALGORITHM=HS256",
             "AUTH_ACCESS_TOKEN_EXPIRE_MINUTES=30",
             "AUTH_REFRESH_TOKEN_EXPIRE_DAYS=7",
@@ -54,10 +67,11 @@ def _render_env_example(
             "DEFAULT_ADMIN_EMAIL=admin@example.com",
             "DEFAULT_ADMIN_PASSWORD=ChangeMe123!",
             "REDIS_REFRESH_SESSION_PREFIX=refresh_session:",
-        ])
+        ]
     if include_opensearch:
-        lines.extend([
+        lines += [
             "",
+            "# --- OpenSearch log shipping (optional) ---",
             "ENABLE_OPENSEARCH=false",
             "OPENSEARCH_URL=https://localhost:9200",
             "OPENSEARCH_USERNAME=admin",
@@ -65,26 +79,30 @@ def _render_env_example(
             "OPENSEARCH_INDEX_PREFIX=__PACKAGE_NAME__-logs",
             "OPENSEARCH_APPLICATION_NAME=__PACKAGE_NAME__",
             "OPENSEARCH_VERIFY_SSL=false",
-        ])
+        ]
     if include_redis:
-        lines.extend([
+        lines += [
             "",
+            "# --- Redis (optional) ---",
             "ENABLE_REDIS=false",
+            "# Format: host:port[,host:port...],serviceName=<master>[,password=<secret>]",
             "REDIS_SENTINEL_CONNECTION=127.0.0.1:26379,serviceName=mymaster",
-        ])
+        ]
     if include_rabbitmq:
-        lines.extend([
+        lines += [
             "",
+            "# --- RabbitMQ (optional) ---",
             "ENABLE_RABBITMQ=false",
             "RABBITMQ_HOST=localhost",
             "RABBITMQ_PORT=5672",
             "RABBITMQ_USERNAME=guest",
             "RABBITMQ_PASSWORD=guest",
             "RABBITMQ_VHOST=/",
-        ])
+        ]
     if include_minio:
-        lines.extend([
+        lines += [
             "",
+            "# --- MinIO object storage (optional) ---",
             "ENABLE_MINIO=false",
             "MINIO_HOST=localhost",
             "MINIO_PORT=9000",
@@ -92,10 +110,11 @@ def _render_env_example(
             "MINIO_SECRET_KEY=minioadmin",
             "MINIO_BUCKET_NAME=uploads",
             "MINIO_SECURE=false",
-        ])
+        ]
     if include_vectordb:
-        lines.extend([
+        lines += [
             "",
+            "# --- Vector database (optional, milvus or weaviate) ---",
             "ENABLE_VECTOR_DB=false",
             "VECTOR_DB_BACKEND=milvus",
             "VECTOR_DB_COLLECTION_NAME=sample_items",
@@ -111,21 +130,173 @@ def _render_env_example(
             "WEAVIATE_GRPC_PORT=50051",
             "WEAVIATE_GRPC_SECURE=false",
             "WEAVIATE_API_KEY=",
-        ])
+        ]
     if include_consul:
-        lines.extend([
+        lines += [
             "",
+            "# --- Consul service discovery (optional) ---",
             "ENABLE_CONSUL=false",
             "CONSUL_HOST=localhost",
             "CONSUL_PORT=8500",
             "CONSUL_TOKEN=",
-        ])
+        ]
     if include_tracing:
-        lines.extend([
+        lines += [
             "",
+            "# --- OpenTelemetry tracing (optional) ---",
             "ENABLE_TRACING=false",
             "OTLP_ENDPOINT=http://jaeger:4317",
-        ])
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _render_settings(
+    include_persistence: bool,
+    include_auth: bool,
+    include_redis: bool,
+    include_rabbitmq: bool,
+    include_minio: bool,
+    include_vectordb: bool,
+    include_consul: bool,
+    include_opensearch: bool,
+    include_tracing: bool,
+) -> str:
+    """Typed pydantic-settings class matching .env.example."""
+    lines = [
+        '"""Application settings loaded from environment variables and `.env`.',
+        "",
+        "Powered by pydantic-settings: every field can be overridden with an",
+        "environment variable of the same name.",
+        '"""',
+        "",
+        "from pydantic_settings import BaseSettings, SettingsConfigDict",
+        "",
+        "",
+        "class Settings(BaseSettings):",
+        '    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")',
+        "",
+        "    # --- Application ---",
+        '    APP_NAME: str = "__SERVICE_NAME__"',
+        '    APP_VERSION: str = "0.1.0"',
+        "    DEBUG: bool = True",
+        '    HOST: str = "0.0.0.0"',
+        "    PORT: int = 8000",
+        '    API_PREFIX: str = "/api/v1"',
+        '    LOG_LEVEL: str = "INFO"',
+        '    LOG_DIR: str = "logs"',
+        '    CORS_ORIGINS: str = "*"',
+        "    RATE_LIMIT_RPM: int = 120",
+    ]
+    if include_persistence:
+        lines += [
+            "",
+            "    # --- Database ---",
+            '    DATABASE_URL: str = "sqlite:///./__PACKAGE_NAME__.db"',
+        ]
+    if include_auth:
+        lines += [
+            "",
+            "    # --- Auth / JWT ---",
+            '    AUTH_JWT_SECRET_KEY: str = "change-this-development-only-secret-0123456789"',
+            '    AUTH_JWT_ALGORITHM: str = "HS256"',
+            "    AUTH_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30",
+            "    AUTH_REFRESH_TOKEN_EXPIRE_DAYS: int = 7",
+            '    AUTH_JWT_ISSUER: str = "__PACKAGE_NAME__"',
+            '    AUTH_JWT_AUDIENCE: str = "__PACKAGE_NAME__-clients"',
+            '    DEFAULT_ADMIN_EMAIL: str = "admin@example.com"',
+            '    DEFAULT_ADMIN_PASSWORD: str = "ChangeMe123!"',
+            '    REDIS_REFRESH_SESSION_PREFIX: str = "refresh_session:"',
+        ]
+    if include_opensearch:
+        lines += [
+            "",
+            "    # --- OpenSearch log shipping ---",
+            "    ENABLE_OPENSEARCH: bool = False",
+            '    OPENSEARCH_URL: str = "https://localhost:9200"',
+            '    OPENSEARCH_USERNAME: str = "admin"',
+            '    OPENSEARCH_PASSWORD: str = "admin"',
+            '    OPENSEARCH_INDEX_PREFIX: str = "__PACKAGE_NAME__-logs"',
+            '    OPENSEARCH_APPLICATION_NAME: str = "__PACKAGE_NAME__"',
+            "    OPENSEARCH_VERIFY_SSL: bool = False",
+        ]
+    if include_redis:
+        lines += [
+            "",
+            "    # --- Redis ---",
+            "    ENABLE_REDIS: bool = False",
+            '    REDIS_SENTINEL_CONNECTION: str = ""',
+        ]
+    if include_rabbitmq:
+        lines += [
+            "",
+            "    # --- RabbitMQ ---",
+            "    ENABLE_RABBITMQ: bool = False",
+            '    RABBITMQ_HOST: str = "localhost"',
+            "    RABBITMQ_PORT: int = 5672",
+            '    RABBITMQ_USERNAME: str = "guest"',
+            '    RABBITMQ_PASSWORD: str = "guest"',
+            '    RABBITMQ_VHOST: str = "/"',
+        ]
+    if include_minio:
+        lines += [
+            "",
+            "    # --- MinIO ---",
+            "    ENABLE_MINIO: bool = False",
+            '    MINIO_HOST: str = "localhost"',
+            "    MINIO_PORT: int = 9000",
+            '    MINIO_ACCESS_KEY: str = "minioadmin"',
+            '    MINIO_SECRET_KEY: str = "minioadmin"',
+            '    MINIO_BUCKET_NAME: str = "uploads"',
+            "    MINIO_SECURE: bool = False",
+        ]
+    if include_vectordb:
+        lines += [
+            "",
+            "    # --- Vector database (milvus or weaviate) ---",
+            "    ENABLE_VECTOR_DB: bool = False",
+            '    VECTOR_DB_BACKEND: str = "milvus"',
+            '    VECTOR_DB_COLLECTION_NAME: str = "sample_items"',
+            "    VECTOR_DB_DIMENSION: int = 4",
+            '    MILVUS_HOST: str = "localhost"',
+            "    MILVUS_PORT: int = 19530",
+            '    MILVUS_USER: str = ""',
+            '    MILVUS_PASSWORD: str = ""',
+            '    WEAVIATE_HTTP_HOST: str = "localhost"',
+            "    WEAVIATE_HTTP_PORT: int = 8080",
+            "    WEAVIATE_HTTP_SECURE: bool = False",
+            '    WEAVIATE_GRPC_HOST: str = "localhost"',
+            "    WEAVIATE_GRPC_PORT: int = 50051",
+            "    WEAVIATE_GRPC_SECURE: bool = False",
+            '    WEAVIATE_API_KEY: str = ""',
+        ]
+    if include_consul:
+        lines += [
+            "",
+            "    # --- Consul ---",
+            "    ENABLE_CONSUL: bool = False",
+            '    CONSUL_HOST: str = "localhost"',
+            "    CONSUL_PORT: int = 8500",
+            '    CONSUL_TOKEN: str = ""',
+        ]
+    if include_tracing:
+        lines += [
+            "",
+            "    # --- OpenTelemetry tracing ---",
+            "    ENABLE_TRACING: bool = False",
+            '    OTLP_ENDPOINT: str = "http://jaeger:4317"',
+        ]
+    lines += [
+        "",
+        "    @property",
+        "    def cors_origins(self) -> list[str]:",
+        '        """CORS_ORIGINS parsed into the list shape FastAPI expects."""',
+        '        if self.CORS_ORIGINS.strip() == "*":',
+        '            return ["*"]',
+        '        return [item.strip() for item in self.CORS_ORIGINS.split(",") if item.strip()]',
+        "",
+        "",
+        "settings = Settings()",
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -138,8 +309,9 @@ def _render_pyproject(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
-    include_tracing: bool = True,
+    include_tracing: bool,
 ) -> str:
+    """Project metadata with only the corewishlib extras the scaffold uses."""
     dependencies = [
         '"fastapi",',
         '"uvicorn[standard]",',
@@ -150,15 +322,15 @@ def _render_pyproject(
     if include_auth:
         dependencies.append('"email-validator",')
     if include_persistence:
-        dependencies.extend([
+        dependencies += [
             '"sqlalchemy>=2.0",',
             '"alembic>=1.13.0",',
-        ])
+        ]
     corewishlib_extras = ["fastapi"]
     if include_auth:
         corewishlib_extras.append("auth")
     if include_persistence:
-        corewishlib_extras.extend(["database", "migrations"])
+        corewishlib_extras += ["database", "migrations"]
     if include_redis:
         corewishlib_extras.append("redis")
     if include_rabbitmq:
@@ -178,7 +350,7 @@ def _render_pyproject(
 
     return dedent(f"""\
         [build-system]
-        requires = ["setuptools>=61.0", "wheel"]
+        requires = ["setuptools>=69", "wheel"]
         build-backend = "setuptools.build_meta"
 
         [project]
@@ -191,15 +363,42 @@ def _render_pyproject(
             {dependency_block}
         ]
 
+        [project.optional-dependencies]
+        # Install with: pip install -e .[dev]
+        dev = [
+            "pytest",
+            "httpx",
+            "ruff",
+        ]
+
         [tool.setuptools.packages.find]
         where = ["src"]
 
         [tool.setuptools.package-dir]
         "" = "src"
+
+        [tool.pytest.ini_options]
+        testpaths = ["tests"]
+
+        [tool.ruff]
+        line-length = 120
+        src = ["src", "tests"]
+
+        [tool.ruff.lint]
+        # E/F: pycodestyle + pyflakes, I: import sorting, B: bugbear, UP: pyupgrade
+        select = ["E", "F", "I", "B", "UP"]
+
+        [tool.ruff.lint.per-file-ignores]
+        # conftest sets environment variables before application imports on purpose.
+        "tests/conftest.py" = ["E402"]
     """)
 
 
-def _render_settings_template(
+# ---------------------------------------------------------------------------
+# Generated project README
+# ---------------------------------------------------------------------------
+
+def _render_readme(
     include_persistence: bool,
     include_auth: bool,
     include_redis: bool,
@@ -208,190 +407,191 @@ def _render_settings_template(
     include_vectordb: bool,
     include_consul: bool,
     include_opensearch: bool,
-    include_tracing: bool = True,
+    include_tracing: bool,
+    include_docker: bool,
+    include_devcontainer: bool,
 ) -> str:
-    lines = [
-        "from pydantic_settings import BaseSettings, SettingsConfigDict",
-        "",
-        "",
-        "class Settings(BaseSettings):",
-        '    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")',
-        "",
-        '    APP_NAME: str = "__SERVICE_NAME__"',
-        '    APP_VERSION: str = "0.1.0"',
-        "    DEBUG: bool = True",
-        '    HOST: str = "0.0.0.0"',
-        "    PORT: int = 8000",
-        '    API_PREFIX: str = "/api/v1"',
-        '    LOG_LEVEL: str = "INFO"',
-        '    LOG_DIR: str = "logs"',
-        '    CORS_ORIGINS: str = "*"',
-        "    RATE_LIMIT_RPM: int = 120",
+    """Feature-aware README describing what the scaffold contains and how to run it."""
+    integrations = []
+    if include_redis:
+        integrations.append("Redis")
+    if include_rabbitmq:
+        integrations.append("RabbitMQ")
+    if include_minio:
+        integrations.append("MinIO")
+    if include_vectordb:
+        integrations.append("vector DB (Milvus/Weaviate)")
+    if include_consul:
+        integrations.append("Consul")
+    if include_opensearch:
+        integrations.append("OpenSearch log shipping")
+    if include_tracing:
+        integrations.append("OpenTelemetry tracing")
+
+    included = [
+        "- CQRS application layer grouped per entity (`application/<entity>/commands|queries`),"
+        " one handler per use case, dispatched through `corewishlib.cqrs.Mediator`",
+        "- full CRUD example use cases for `SampleItem` (create, get, list, update, delete)",
+        "- .NET-style service ports: `IEmailSender` interface in `application/common`,"
+        " console adapter in `infrastructure/services`, wired in the container",
+    ]
+    if include_auth:
+        included += [
+            "- JWT auth with register, login, refresh, logout, and current-user endpoints",
+            "- persisted refresh sessions (revocable) — access tokens stay stateless"
+            if include_persistence else
+            "- in-memory users and refresh sessions (development storage)",
+            "- role-based authorization helpers: `authorized(...)` and `authorize_route(...)`",
+        ]
+    included += [
+        "- sample `SampleItem` feature slice across all four layers",
+        "- `corewishlib` middleware stack (request-id, health, logging, errors, CORS, rate limit, compression)",
+        "- automatic route and websocket registration",
+        "- pytest suite with an isolated test client",
     ]
     if include_persistence:
-        lines.append('    DATABASE_URL: str = "sqlite:///./__PACKAGE_NAME__.db"')
-    if include_auth:
-        lines.extend([
-            '    AUTH_JWT_SECRET_KEY: str = "change-this-in-development"',
-            '    AUTH_JWT_ALGORITHM: str = "HS256"',
-            "    AUTH_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30",
-            "    AUTH_REFRESH_TOKEN_EXPIRE_DAYS: int = 7",
-            '    AUTH_JWT_ISSUER: str = "__PACKAGE_NAME__"',
-            '    AUTH_JWT_AUDIENCE: str = "__PACKAGE_NAME__-clients"',
-            '    DEFAULT_ADMIN_EMAIL: str = "admin@example.com"',
-            '    DEFAULT_ADMIN_PASSWORD: str = "ChangeMe123!"',
-            '    REDIS_REFRESH_SESSION_PREFIX: str = "refresh_session:"',
-        ])
-    if include_opensearch:
-        lines.extend([
-            "    ENABLE_OPENSEARCH: bool = False",
-            '    OPENSEARCH_URL: str = "https://localhost:9200"',
-            '    OPENSEARCH_USERNAME: str = "admin"',
-            '    OPENSEARCH_PASSWORD: str = "admin"',
-            '    OPENSEARCH_INDEX_PREFIX: str = "__PACKAGE_NAME__-logs"',
-            '    OPENSEARCH_APPLICATION_NAME: str = "__PACKAGE_NAME__"',
-            "    OPENSEARCH_VERIFY_SSL: bool = False",
-        ])
-    if include_redis:
-        lines.extend([
-            "    ENABLE_REDIS: bool = False",
-            '    REDIS_SENTINEL_CONNECTION: str = ""',
-        ])
-    if include_rabbitmq:
-        lines.extend([
-            "    ENABLE_RABBITMQ: bool = False",
-            '    RABBITMQ_HOST: str = "localhost"',
-            "    RABBITMQ_PORT: int = 5672",
-            '    RABBITMQ_USERNAME: str = "guest"',
-            '    RABBITMQ_PASSWORD: str = "guest"',
-            '    RABBITMQ_VHOST: str = "/"',
-        ])
-    if include_minio:
-        lines.extend([
-            "    ENABLE_MINIO: bool = False",
-            '    MINIO_HOST: str = "localhost"',
-            "    MINIO_PORT: int = 9000",
-            '    MINIO_ACCESS_KEY: str = "minioadmin"',
-            '    MINIO_SECRET_KEY: str = "minioadmin"',
-            '    MINIO_BUCKET_NAME: str = "uploads"',
-            "    MINIO_SECURE: bool = False",
-        ])
-    if include_vectordb:
-        lines.extend([
-            "    ENABLE_VECTOR_DB: bool = False",
-            '    VECTOR_DB_BACKEND: str = "milvus"',
-            '    VECTOR_DB_COLLECTION_NAME: str = "sample_items"',
-            "    VECTOR_DB_DIMENSION: int = 4",
-            '    MILVUS_HOST: str = "localhost"',
-            "    MILVUS_PORT: int = 19530",
-            '    MILVUS_USER: str = ""',
-            '    MILVUS_PASSWORD: str = ""',
-            '    WEAVIATE_HTTP_HOST: str = "localhost"',
-            "    WEAVIATE_HTTP_PORT: int = 8080",
-            "    WEAVIATE_HTTP_SECURE: bool = False",
-            '    WEAVIATE_GRPC_HOST: str = "localhost"',
-            "    WEAVIATE_GRPC_PORT: int = 50051",
-            "    WEAVIATE_GRPC_SECURE: bool = False",
-            '    WEAVIATE_API_KEY: str = ""',
-        ])
-    if include_consul:
-        lines.extend([
-            "    ENABLE_CONSUL: bool = False",
-            '    CONSUL_HOST: str = "localhost"',
-            "    CONSUL_PORT: int = 8500",
-            '    CONSUL_TOKEN: str = ""',
-        ])
-    if include_tracing:
-        lines.extend([
-            "    ENABLE_TRACING: bool = False",
-            '    OTLP_ENDPOINT: str = "http://jaeger:4317"',
-        ])
-    lines.extend([
-        "",
-        "    @property",
-        "    def cors_origins(self) -> list[str]:",
-        '        if self.CORS_ORIGINS.strip() == "*":',
-        '            return ["*"]',
-        '        return [item.strip() for item in self.CORS_ORIGINS.split(",") if item.strip()]',
-        "",
-        "",
-        "settings = Settings()",
-    ])
-    return "\n".join(lines) + "\n"
+        included += [
+            "- SQLAlchemy 2.0 models and repositories",
+            "- Alembic migrations plus a seeding command",
+        ]
+    else:
+        included.append("- in-memory repositories, no database required")
+    if integrations:
+        included.append(f"- optional integration bootstrap: {', '.join(integrations)}")
 
-
-def _render_generator_readme(
-    include_persistence: bool,
-    include_auth: bool,
-    include_redis: bool,
-    include_rabbitmq: bool,
-    include_minio: bool,
-    include_vectordb: bool,
-    include_consul: bool,
-    include_opensearch: bool,
-) -> str:
-    enabled_integrations = []
-    if include_redis:
-        enabled_integrations.append("Redis")
-    if include_rabbitmq:
-        enabled_integrations.append("RabbitMQ")
-    if include_minio:
-        enabled_integrations.append("MinIO")
-    if include_vectordb:
-        enabled_integrations.append("vector DB")
-    if include_consul:
-        enabled_integrations.append("Consul")
-    if include_opensearch:
-        enabled_integrations.append("OpenSearch")
-    included = [
-        "- sample `SampleItem` entity",
-        "- `corewishlib` middleware stack",
+    tree = [
+        "```text",
+        "__PROJECT_NAME__/",
+        "├── main.py                  # uvicorn entry point",
+        "├── pyproject.toml           # dependencies + ruff/pytest configuration",
+        "├── .env.example             # documented configuration template",
     ]
-    if enabled_integrations:
-        included.append(f"- optional {', '.join(enabled_integrations)} bootstrap")
+    if include_persistence:
+        tree += [
+            "├── alembic/                 # database migrations",
+            "├── scripts/manage_db.py     # migrate/seed helper CLI",
+        ]
+    tree += [
+        "├── tests/                   # API smoke tests (pytest)",
+        "└── src/__PACKAGE_NAME__/",
+        "    ├── api/                 # FastAPI app factory, routes, dependencies, websockets",
+        "    ├── application/         # one folder per entity (feature slice)",
+        "    │   ├── common/          # service ports (interfaces) — like .NET Application/Common/Interfaces",
+        "    │   ├── sample_item/",
+        "    │   │   ├── commands/    # write side: create / update / delete (one file per use case)",
+        "    │   │   ├── queries/     # read side: get / list (one file per use case)",
+        "    │   │   └── dto.py       # request/response models + entity->DTO mapper",
+    ]
+    if include_auth:
+        tree += [
+            "    │   └── user/",
+            "    │       ├── commands/    # register, login, refresh, logout",
+            "    │       ├── queries/     # current-user lookup",
+            "    │       ├── dto.py",
+            "    │       └── token_issuer.py  # shared by login + refresh handlers",
+        ]
+    tree += [
+        "    ├── domain/              # entities + repository contracts (framework-free)",
+        "    └── infrastructure/      # settings, database, logging, integrations, container",
+        "```",
+    ]
+
     quick_start = [
         "python -m venv .venv",
-        ".venv\\Scripts\\activate",
-        "python -m pip install -e .",
-        "copy .env.example .env",
+        ".venv\\Scripts\\activate      # Windows",
+        "# source .venv/bin/activate  # Linux / macOS",
+        "python -m pip install -e .[dev]",
+        "copy .env.example .env       # cp on Linux / macOS",
     ]
     if include_persistence:
-        included.extend([
-            "- SQLAlchemy repositories",
-            "- Alembic migration setup",
-            "- database seeding command",
-        ])
-        quick_start.extend([
+        quick_start += [
             "python scripts/manage_db.py upgrade",
             "python scripts/manage_db.py seed",
-        ])
-    else:
-        included.append("- in-memory repositories for local and lightweight service scenarios")
-    if include_auth:
-        included[0:0] = [
-            "- JWT auth with register, login, refresh, logout, and current-user endpoints",
-            "- role-based authorization helpers with `authorized(...)` and `authorize_route(...)`",
-            "- sample `User` entity",
         ]
-        if include_persistence:
-            included.insert(1, "- persisted refresh sessions in the database, with optional Redis cache")
-        else:
-            included.insert(1, "- in-memory auth users and refresh-session storage")
     quick_start.append("uvicorn main:app --reload")
 
     sections = [
         "# __SERVICE_NAME__",
         "",
-        "This project was generated with `corewishlib-api` and is designed as a development-ready onion architecture backend.",
+        "Backend service generated with [`corewishlib-api`](https://github.com/ErdalNayir/corewishlib)"
+        " — a development-ready FastAPI scaffold organised as an onion architecture.",
         "",
-        "- Template variant: `__TEMPLATE_VARIANT__`",
+        f"- Template variant: `__TEMPLATE_VARIANT__` (corewishlib {COREWISHLIB_TEMPLATE_VERSION})",
         "",
-        "## Layers",
+        "## Project Structure",
         "",
-        "- `domain`: entities and repository contracts",
-        "- `application`: DTOs and use-case services",
-        "- `infrastructure`: integrations, logging, and implementation details",
-        "- `api`: FastAPI app, routes, dependencies, and websocket registration",
+        *tree,
+        "",
+        "## Architecture (Onion + CQRS)",
+        "",
+        "The dependency rule points inward — outer layers may import inner layers, never the reverse:",
+        "",
+        "- `domain`: pure entities and repository contracts. No FastAPI, no SQLAlchemy.",
+        "- `application`: one folder per entity (e.g. `sample_item/`, `user/`). Inside each,",
+        "  `commands/` change state and `queries/` only read — one message class plus one",
+        "  handler per use case. Depends only on `domain`.",
+        "- `infrastructure`: implementations of the domain contracts (database, integrations, config, logging).",
+        "- `api`: HTTP layer — routes, dependencies, websockets. Builds command/query messages only.",
+        "",
+        "Every request follows the same path:",
+        "",
+        "```text",
+        "route -> Command/Query -> Mediator.send() -> Handler -> Repository (domain contract)",
+        "                                                          -> SQLAlchemy / in-memory (infrastructure)",
+        "```",
+        "",
+        "Handlers are registered on the `Mediator` in `infrastructure/bootstrap/container.py` —",
+        "one handler per message type — and routes reach it via `request.app.state.container.mediator`.",
+        "",
+        "### Adding a new use case",
+        "",
+        "1. Define the message + handler under the entity's folder — `application/<entity>/commands/`",
+        "   (write) or `application/<entity>/queries/` (read). New entity? Create a new folder with",
+        "   `commands/` and `queries/` inside, mirroring `sample_item/`:",
+        "",
+        "```python",
+        "@dataclass(slots=True)",
+        "class ArchiveSampleItemCommand(Command):",
+        "    item_id: str",
+        "",
+        "",
+        "class ArchiveSampleItemHandler:",
+        "    def __init__(self, repository: SampleItemRepository):",
+        "        self._repository = repository",
+        "",
+        "    async def handle(self, command: ArchiveSampleItemCommand) -> None:",
+        "        ...",
+        "```",
+        "",
+        "2. Register it in the container: `self.mediator.register(ArchiveSampleItemCommand, ArchiveSampleItemHandler(...))`",
+        "3. Send it from a route: `await request.app.state.container.mediator.send(ArchiveSampleItemCommand(item_id))`",
+        "",
+        "### Service ports (interfaces)",
+        "",
+        "Cross-cutting services follow the .NET pattern — interface in the application layer,",
+        "concrete implementation (adapter) in infrastructure, chosen and wired in the container:",
+        "",
+        "- `application/common/interfaces.py` defines the port, e.g. `IEmailSender`",
+        "- `infrastructure/services/console_email_sender.py` implements it (logs instead of real SMTP)",
+        "- `infrastructure/bootstrap/container.py` instantiates the concrete class and injects it into handlers",
+        "",
+        "To go to production email, implement `IEmailSender` with SMTP/SendGrid in",
+        "`infrastructure/services/` and swap one line in the container — handlers never change.",
+        "Add your own ports (`IPaymentGateway`, `ISmsSender`, ...) the same way.",
+        "",
+        "### Coming from .NET?",
+        "",
+        "| .NET Clean Architecture | This template |",
+        "| --- | --- |",
+        "| Controller action | route function in `api/routes/` |",
+        '| `[Authorize(Roles = "admin")]` | `dependencies=[authorized("admin")]` |',
+        "| MediatR `IRequest` / `IRequestHandler` | `Command`/`Query` dataclass + handler class |",
+        "| `await _mediator.Send(command)` | `await container.mediator.send(command)` |",
+        "| `Application/Common/Interfaces` | `application/common/interfaces.py` |",
+        "| `Infrastructure/Services` | `infrastructure/services/` |",
+        "| DI registrations in `Program.cs` | `infrastructure/bootstrap/container.py` |",
+        "| FluentValidation request validators | pydantic DTO validation |",
+        "| EF Core entities + repositories | SQLAlchemy models + repository implementations |",
         "",
         "## Included",
         "",
@@ -402,91 +602,245 @@ def _render_generator_readme(
         "```bash",
         *quick_start,
         "```",
+        "",
+        "Interactive API docs are served at <http://127.0.0.1:8000/docs> once running.",
+        "",
+        "## Endpoints",
+        "",
+        "| Method | Path | Description |",
+        "| --- | --- | --- |",
+        "| GET | `/health` | liveness probe (middleware) |",
+        "| GET | `/api/v1/system/info` | service metadata + integration health |",
     ]
-
     if include_auth:
-        sections.extend([
-            "",
-            "## Auth Flow",
-            "",
-            "- `POST /api/v1/auth/register`",
-            "- `POST /api/v1/auth/login`",
-            "- `POST /api/v1/auth/refresh`",
-            "- `POST /api/v1/auth/logout`",
-            "- `GET /api/v1/auth/me`",
+        sections += [
+            "| POST | `/api/v1/auth/register` | create a user account |",
+            "| POST | `/api/v1/auth/login` | obtain access + refresh tokens |",
+            "| POST | `/api/v1/auth/refresh` | rotate tokens using a refresh token |",
+            "| POST | `/api/v1/auth/logout` | revoke the refresh session |",
+            "| GET | `/api/v1/auth/me` | current authenticated user |",
+            "| GET | `/api/v1/sample-items` | list items (authenticated) |",
+            "| POST | `/api/v1/sample-items` | create item (roles: admin, editor) |",
+            "| PUT | `/api/v1/sample-items/{item_id}` | update item (roles: admin, editor) |",
+            "| DELETE | `/api/v1/sample-items/{item_id}` | delete item (role: admin) |",
+        ]
+    else:
+        sections += [
+            "| GET | `/api/v1/sample-items` | list items |",
+            "| POST | `/api/v1/sample-items` | create item |",
+            "| PUT | `/api/v1/sample-items/{item_id}` | update item |",
+            "| DELETE | `/api/v1/sample-items/{item_id}` | delete item |",
+        ]
+    sections += [
+        "| WS | `/ws/notifications` | demo websocket |",
+        "",
+        "## Configuration",
+        "",
+        "All settings live in `src/__PACKAGE_NAME__/infrastructure/config/settings.py` and are",
+        "loaded from environment variables or `.env` (see the documented `.env.example`).",
+    ]
+    if include_auth:
+        sections += [
             "",
             "## Authorization",
             "",
+            "Protect endpoints with the `authorized(...)` dependency — similar to .NET's `[Authorize]`:",
+            "",
             "```python",
-            "from fastapi import APIRouter",
-            "",
             "from __PACKAGE_NAME__.api.dependencies.authorization import authorized",
-            "",
-            "",
-            "router = APIRouter()",
             "",
             "",
             '@router.get("/admin", dependencies=[authorized("admin")])',
             "async def admin_only():",
             '    return {"ok": True}',
             "```",
-        ])
-    else:
-        sections.extend([
             "",
-            "## Auth",
-            "",
-            "This template was generated with `--no-auth`, so auth endpoints, user models, and authorization helpers were intentionally left out.",
-        ])
-
+            "Use `authorized()` without roles when authentication alone is enough, or",
+            "`authorize_route(...)` to attach authorization on the route decorator itself.",
+        ]
     if include_persistence:
-        sections.extend([
+        sections += [
             "",
             "## Database Commands",
             "",
             "```bash",
-            "python scripts/manage_db.py upgrade",
-            'python scripts/manage_db.py revision "add_orders_table"',
-            "python scripts/manage_db.py seed",
+            "python scripts/manage_db.py upgrade                # apply migrations",
+            'python scripts/manage_db.py revision "add_orders"  # autogenerate a migration',
+            "python scripts/manage_db.py downgrade              # revert one revision",
+            "python scripts/manage_db.py seed                   # run registered seeders",
             "```",
-        ])
-    else:
-        sections.extend([
+        ]
+    sections += [
+        "",
+        "## Testing",
+        "",
+        "```bash",
+        "pip install -e .[dev]",
+        "pytest",
+        "```",
+        "",
+        "Tests run against an isolated client — integrations are forced off"
+        + (" and a throwaway SQLite database is used." if include_persistence else "."),
+        "",
+        "## Linting",
+        "",
+        "```bash",
+        "ruff check src tests",
+        "```",
+    ]
+    if include_docker:
+        sections += [
             "",
-            "## Persistence",
+            "## Docker",
             "",
-            "This template was generated with `--no-persistence`, so it uses in-memory repositories and does not include Alembic, SQLAlchemy models, or the database management script.",
-        ])
+            "```bash",
+            "docker compose up --build",
+            "```",
+        ]
+    if include_devcontainer:
+        sections += [
+            "",
+            "## Dev Container",
+            "",
+            "Open the folder in VS Code and choose *Reopen in Container* to develop inside Docker.",
+        ]
+    return "\n".join(sections) + "\n"
 
-    sections.extend([
-        "",
-        "## Optional Local Tooling",
-        "",
-        "If the project was generated with `--docker`, you will also get `Dockerfile`, `.dockerignore`, and `docker-compose.yml`.",
-        "",
-        "If the project was generated with `--devcontainer`, you will also get a `.devcontainer/` setup for VS Code.",
-        "",
-    ])
-    return "\n".join(sections)
+
+# ---------------------------------------------------------------------------
+# API layer
+# ---------------------------------------------------------------------------
+
+def _render_app_py(include_tracing: bool) -> str:
+    """FastAPI application factory with middleware stack and auto-registration."""
+    tracing_import = (
+        "from corewishlib.tracing import TracingConfig, TracingMiddleware, setup_tracing\n"
+        if include_tracing else ""
+    )
+    tracing_lifespan = (
+        "    if settings.ENABLE_TRACING:\n"
+        "        # Initialise OpenTelemetry before the first request is served.\n"
+        "        setup_tracing(TracingConfig(\n"
+        "            service_name=settings.APP_NAME,\n"
+        "            service_version=settings.APP_VERSION,\n"
+        "            otlp_endpoint=settings.OTLP_ENDPOINT,\n"
+        "        ))\n"
+        if include_tracing else ""
+    )
+    tracing_middleware = (
+        "\n    if settings.ENABLE_TRACING:\n"
+        "        # Adds a span per request and an X-Trace-Id response header.\n"
+        "        app.add_middleware(TracingMiddleware, tracer_name=settings.APP_NAME)\n"
+        if include_tracing else ""
+    )
+    return (
+        dedent('''\
+            """FastAPI application factory.
+
+            Wires together the middleware stack, automatic route/websocket discovery,
+            and the service container lifecycle (startup/shutdown).
+            """
+
+            from contextlib import asynccontextmanager
+
+            from fastapi import FastAPI
+
+        ''')
+        + tracing_import
+        + dedent('''\
+            from corewishlib.middlewares import MiddlewareStack
+            from corewishlib.routing import register_routes, register_websockets
+
+            from __PACKAGE_NAME__.infrastructure.bootstrap.container import ServiceContainer
+            from __PACKAGE_NAME__.infrastructure.config.settings import settings
+            from __PACKAGE_NAME__.infrastructure.logging.setup import cleanup_logging, configure_logging
+
+
+            @asynccontextmanager
+            async def lifespan(app: FastAPI):
+                """Application lifecycle: configure logging, start/stop the service container."""
+        ''')
+        + tracing_lifespan
+        + dedent('''\
+                configure_logging(settings)
+                container = ServiceContainer(settings)
+                await container.startup()
+                # Routes access services through request.app.state.container.
+                app.state.container = container
+                yield
+                await container.shutdown()
+                cleanup_logging()
+
+
+            def create_app() -> FastAPI:
+                """Build the FastAPI app with middlewares and auto-registered routes."""
+                app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION, lifespan=lifespan)
+
+                # Standard middleware stack. Request-id is outermost so every response
+                # (including errors and /health) carries an X-Request-ID header.
+                MiddlewareStack.apply(
+                    app,
+                    request_id=True,
+                    health=True,
+                    health_path="/health",
+                    service_name=settings.APP_NAME,
+                    service_version=settings.APP_VERSION,
+                    logging=True,
+                    log_excluded_paths=["/health"],
+                    exception_handler=True,
+                    debug=settings.DEBUG,
+                    cors=True,
+                    cors_origins=settings.cors_origins,
+                    # Credentials must never be combined with a wildcard origin.
+                    cors_allow_credentials=settings.cors_origins != ["*"],
+                    rate_limit=True,
+                    rate_limit_rpm=settings.RATE_LIMIT_RPM,
+                    compression=True,
+                    compression_min_size=512,
+                )
+        ''')
+        + tracing_middleware
+        + (
+            "\n"
+            "    # Every module in api/routes exposing a `router` attribute is registered\n"
+            "    # automatically; api/websockets modules expose `register(app)` instead.\n"
+            '    register_routes(app, "__PACKAGE_NAME__.api.routes", prefix=settings.API_PREFIX)\n'
+            '    register_websockets(app, "__PACKAGE_NAME__.api.websockets")\n'
+            "    return app\n"
+        )
+    )
 
 
 def _render_sample_items_route(include_auth: bool) -> str:
+    """CRUD-ish demo route; protected with role checks when auth is enabled."""
     if include_auth:
-        return dedent("""\
+        return dedent('''\
+            """Sample-items endpoints.
+
+            CQRS flow: the route builds a command/query message and sends it through
+            the mediator — it never talks to repositories or handlers directly.
+            `authorized(...)` guards endpoints; pass role names to restrict further.
+            """
+
             from fastapi import APIRouter, HTTPException, Request
 
             from corewishlib.responses import success_response
 
             from __PACKAGE_NAME__.api.dependencies.authorization import authorized
-            from __PACKAGE_NAME__.application.dto.sample_item_dto import CreateSampleItemDTO
-
+            from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand
+            from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand
+            from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand
+            from __PACKAGE_NAME__.application.sample_item.dto import CreateSampleItemDTO, UpdateSampleItemDTO
+            from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemQuery
+            from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsQuery
 
             router = APIRouter(prefix="/sample-items", tags=["sample-items"])
 
 
             @router.get("", dependencies=[authorized()])
             async def list_sample_items(request: Request):
-                items = await request.app.state.container.sample_item_service.list_items()
+                """List all sample items (any authenticated user)."""
+                items = await request.app.state.container.mediator.send(ListSampleItemsQuery())
                 return success_response(
                     message="Sample items retrieved successfully",
                     data={"items": [item.model_dump() for item in items]},
@@ -495,7 +849,8 @@ def _render_sample_items_route(include_auth: bool) -> str:
 
             @router.get("/{item_id}", dependencies=[authorized()])
             async def get_sample_item(item_id: str, request: Request):
-                item = await request.app.state.container.sample_item_service.get_item(item_id)
+                """Fetch a single sample item by id."""
+                item = await request.app.state.container.mediator.send(GetSampleItemQuery(item_id=item_id))
                 if item is None:
                     raise HTTPException(status_code=404, detail="Sample item not found")
                 return success_response(message="Sample item retrieved successfully", data=item.model_dump())
@@ -503,23 +858,55 @@ def _render_sample_items_route(include_auth: bool) -> str:
 
             @router.post("", dependencies=[authorized("admin", "editor")])
             async def create_sample_item(payload: CreateSampleItemDTO, request: Request):
-                item = await request.app.state.container.sample_item_service.create_item(payload)
+                """Create a sample item (requires the admin or editor role)."""
+                command = CreateSampleItemCommand(name=payload.name, description=payload.description, tags=payload.tags)
+                item = await request.app.state.container.mediator.send(command)
                 return success_response(message="Sample item created successfully", data=item.model_dump())
-        """)
-    return dedent("""\
+
+
+            @router.put("/{item_id}", dependencies=[authorized("admin", "editor")])
+            async def update_sample_item(item_id: str, payload: UpdateSampleItemDTO, request: Request):
+                """Update an existing sample item (requires the admin or editor role)."""
+                command = UpdateSampleItemCommand(item_id=item_id, name=payload.name, description=payload.description, tags=payload.tags)
+                item = await request.app.state.container.mediator.send(command)
+                if item is None:
+                    raise HTTPException(status_code=404, detail="Sample item not found")
+                return success_response(message="Sample item updated successfully", data=item.model_dump())
+
+
+            @router.delete("/{item_id}", dependencies=[authorized("admin")])
+            async def delete_sample_item(item_id: str, request: Request):
+                """Delete a sample item (requires the admin role)."""
+                deleted = await request.app.state.container.mediator.send(DeleteSampleItemCommand(item_id=item_id))
+                if not deleted:
+                    raise HTTPException(status_code=404, detail="Sample item not found")
+                return success_response(message="Sample item deleted successfully", data={"deleted": True})
+        ''')
+    return dedent('''\
+        """Sample-items endpoints.
+
+        CQRS flow: the route builds a command/query message and sends it through
+        the mediator — it never talks to repositories or handlers directly.
+        """
+
         from fastapi import APIRouter, HTTPException, Request
 
         from corewishlib.responses import success_response
 
-        from __PACKAGE_NAME__.application.dto.sample_item_dto import CreateSampleItemDTO
-
+        from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand
+        from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand
+        from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand
+        from __PACKAGE_NAME__.application.sample_item.dto import CreateSampleItemDTO, UpdateSampleItemDTO
+        from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemQuery
+        from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsQuery
 
         router = APIRouter(prefix="/sample-items", tags=["sample-items"])
 
 
         @router.get("")
         async def list_sample_items(request: Request):
-            items = await request.app.state.container.sample_item_service.list_items()
+            """List all sample items."""
+            items = await request.app.state.container.mediator.send(ListSampleItemsQuery())
             return success_response(
                 message="Sample items retrieved successfully",
                 data={"items": [item.model_dump() for item in items]},
@@ -528,7 +915,8 @@ def _render_sample_items_route(include_auth: bool) -> str:
 
         @router.get("/{item_id}")
         async def get_sample_item(item_id: str, request: Request):
-            item = await request.app.state.container.sample_item_service.get_item(item_id)
+            """Fetch a single sample item by id."""
+            item = await request.app.state.container.mediator.send(GetSampleItemQuery(item_id=item_id))
             if item is None:
                 raise HTTPException(status_code=404, detail="Sample item not found")
             return success_response(message="Sample item retrieved successfully", data=item.model_dump())
@@ -536,54 +924,54 @@ def _render_sample_items_route(include_auth: bool) -> str:
 
         @router.post("")
         async def create_sample_item(payload: CreateSampleItemDTO, request: Request):
-            item = await request.app.state.container.sample_item_service.create_item(payload)
+            """Create a sample item."""
+            command = CreateSampleItemCommand(name=payload.name, description=payload.description, tags=payload.tags)
+            item = await request.app.state.container.mediator.send(command)
             return success_response(message="Sample item created successfully", data=item.model_dump())
-    """)
+
+
+        @router.put("/{item_id}")
+        async def update_sample_item(item_id: str, payload: UpdateSampleItemDTO, request: Request):
+            """Update an existing sample item."""
+            command = UpdateSampleItemCommand(item_id=item_id, name=payload.name, description=payload.description, tags=payload.tags)
+            item = await request.app.state.container.mediator.send(command)
+            if item is None:
+                raise HTTPException(status_code=404, detail="Sample item not found")
+            return success_response(message="Sample item updated successfully", data=item.model_dump())
+
+
+        @router.delete("/{item_id}")
+        async def delete_sample_item(item_id: str, request: Request):
+            """Delete a sample item."""
+            deleted = await request.app.state.container.mediator.send(DeleteSampleItemCommand(item_id=item_id))
+            if not deleted:
+                raise HTTPException(status_code=404, detail="Sample item not found")
+            return success_response(message="Sample item deleted successfully", data={"deleted": True})
+    ''')
 
 
 def _render_system_route(include_auth: bool) -> str:
-    if include_auth:
-        return dedent("""\
-            from fastapi import APIRouter, Request
+    """Service metadata endpoint; adds an admin-only demo route when auth is on."""
+    base = dedent('''\
+        """System endpoints: service metadata and integration health."""
 
-            from corewishlib.responses import success_response
-
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
-
-
-            router = APIRouter(prefix="/system", tags=["system"])
-
-
-            @router.get("/info")
-            async def get_system_info(request: Request):
-                container = request.app.state.container
-                return success_response(
-                    message="System information retrieved successfully",
-                    data={
-                        "service": container.settings.APP_NAME,
-                        "version": container.settings.APP_VERSION,
-                        "debug": container.settings.DEBUG,
-                        "integrations": container.integration_summary(),
-                        "health": container.health_tracker.summary(),
-                    },
-                )
-
-
-            @authorize_route(router.get, "/admin-only", roles=("admin",))
-            async def admin_only():
-                return success_response(message="Admin access granted", data={"authorized": True})
-        """)
-    return dedent("""\
         from fastapi import APIRouter, Request
 
         from corewishlib.responses import success_response
+    ''')
+    if include_auth:
+        base += dedent('''\
 
+            from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
+        ''')
+    base += dedent('''\
 
         router = APIRouter(prefix="/system", tags=["system"])
 
 
         @router.get("/info")
         async def get_system_info(request: Request):
+            """Report service name/version plus the health of optional integrations."""
             container = request.app.state.container
             return success_response(
                 message="System information retrieved successfully",
@@ -595,271 +983,1408 @@ def _render_system_route(include_auth: bool) -> str:
                     "health": container.health_tracker.summary(),
                 },
             )
-    """)
+    ''')
+    if include_auth:
+        base += dedent('''\
 
 
-def _render_in_memory_sample_item_repository() -> str:
-    return dedent("""\
-        from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
-        from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+            @authorize_route(router.get, "/admin-only", roles=("admin",))
+            async def admin_only():
+                """Example of attaching authorization directly on the route decorator."""
+                return success_response(message="Admin access granted", data={"authorized": True})
+        ''')
+    return base
 
 
-        class InMemorySampleItemRepository(SampleItemRepository):
-            def __init__(self):
-                self._items: dict[str, SampleItem] = {}
+_AUTH_DEPENDENCY = dedent('''\
+    """Authentication dependency: resolves the current user from a Bearer token."""
 
-            async def add(self, item: SampleItem) -> SampleItem:
-                self._items[item.id] = item
-                return item
+    from fastapi import Depends, HTTPException, Request, status
+    from fastapi.security import OAuth2PasswordBearer
 
-            async def get_by_id(self, item_id: str) -> SampleItem | None:
-                return self._items.get(item_id)
+    from __PACKAGE_NAME__.application.user.queries.get_current_user import GetCurrentUserQuery
 
-            async def list_all(self) -> list[SampleItem]:
-                return sorted(self._items.values(), key=lambda item: item.created_at, reverse=True)
-    """)
+    # tokenUrl only feeds the OpenAPI docs "Authorize" dialog.
+    oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
-def _render_in_memory_user_repository() -> str:
-    return dedent("""\
-        from __PACKAGE_NAME__.domain.entities.user import User
-        from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
-
-
-        class InMemoryUserRepository(UserRepository):
-            def __init__(self):
-                self._users: dict[str, User] = {}
-                self._users_by_email: dict[str, str] = {}
-
-            async def add(self, user: User) -> User:
-                self._users[user.id] = user
-                self._users_by_email[user.email.lower()] = user.id
-                return user
-
-            async def update(self, user: User) -> User:
-                self._users[user.id] = user
-                self._users_by_email[user.email.lower()] = user.id
-                return user
-
-            async def get_by_id(self, user_id: str) -> User | None:
-                return self._users.get(user_id)
-
-            async def get_by_email(self, email: str) -> User | None:
-                user_id = self._users_by_email.get(str(email).lower())
-                return self._users.get(user_id) if user_id else None
-    """)
-
-
-def _render_in_memory_refresh_token_session_repository() -> str:
-    return dedent("""\
-        from datetime import datetime
-
-        from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
-        from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
-
-
-        class InMemoryRefreshTokenSessionRepository(RefreshTokenSessionRepository):
-            def __init__(self):
-                self._sessions: dict[str, RefreshTokenSession] = {}
-                self.redis_client = None
-
-            def set_redis_client(self, redis_client) -> None:
-                self.redis_client = redis_client
-
-            async def add(self, session: RefreshTokenSession) -> RefreshTokenSession:
-                self._sessions[session.id] = session
-                return session
-
-            async def get_active(self, token_id: str) -> RefreshTokenSession | None:
-                session = self._sessions.get(token_id)
-                if session is None or session.revoked_at is not None or session.expires_at <= datetime.utcnow():
-                    return None
-                return session
-
-            async def revoke(self, token_id: str) -> bool:
-                session = self._sessions.get(token_id)
-                if session is None or session.revoked_at is not None:
-                    return False
-                session.revoked_at = datetime.utcnow()
-                return True
-    """)
-
-
-def _render_alembic_env_sample_only() -> str:
-    return dedent("""\
-        from __future__ import with_statement
-
-        from logging.config import fileConfig
-
-        from alembic import context
-        from sqlalchemy import engine_from_config, pool
-
-        from __PACKAGE_NAME__.infrastructure.config.settings import settings
-        from __PACKAGE_NAME__.infrastructure.database.base import Base
-        from __PACKAGE_NAME__.infrastructure.database.models import sample_item_model
-
-
-        config = context.config
-        config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
-
-        if config.config_file_name is not None:
-            fileConfig(config.config_file_name)
-
-        target_metadata = Base.metadata
-
-
-        def run_migrations_offline() -> None:
-            context.configure(url=config.get_main_option("sqlalchemy.url"), target_metadata=target_metadata, literal_binds=True, compare_type=True)
-            with context.begin_transaction():
-                context.run_migrations()
-
-
-        def run_migrations_online() -> None:
-            connectable = engine_from_config(config.get_section(config.config_ini_section, {}), prefix="sqlalchemy.", poolclass=pool.NullPool)
-            with connectable.connect() as connection:
-                context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
-                with context.begin_transaction():
-                    context.run_migrations()
-
-
-        if context.is_offline_mode():
-            run_migrations_offline()
-        else:
-            run_migrations_online()
-    """)
-
-
-def _render_sample_only_migration() -> str:
-    return dedent("""\
-        \"\"\"initial schema
-
-        Revision ID: 0001_initial_schema
-        Revises:
-        Create Date: 2026-01-01 00:00:00
-        \"\"\"
-        from alembic import op
-        import sqlalchemy as sa
-
-
-        revision = "0001_initial_schema"
-        down_revision = None
-        branch_labels = None
-        depends_on = None
-
-
-        def upgrade() -> None:
-            op.create_table(
-                "sample_items",
-                sa.Column("id", sa.String(length=36), nullable=False),
-                sa.Column("name", sa.String(length=120), nullable=False),
-                sa.Column("description", sa.String(length=500), nullable=False),
-                sa.Column("tags", sa.JSON(), nullable=False),
-                sa.Column("created_at", sa.DateTime(), nullable=False),
-                sa.PrimaryKeyConstraint("id"),
+    async def get_current_user(request: Request, token: str = Depends(oauth2_scheme)):
+        """Validate the access token and return the current user DTO (401 otherwise)."""
+        user = await request.app.state.container.mediator.send(GetCurrentUserQuery(access_token=token))
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired access token",
             )
+        return user
+''')
 
 
-        def downgrade() -> None:
-            op.drop_table("sample_items")
-    """)
+_AUTHORIZATION_HELPERS = dedent('''\
+    """Role-based authorization helpers built on corewishlib.
+
+    `authorized(...)` returns a dependency for the `dependencies=[...]` list;
+    `authorize_route(...)` wraps a route decorator instead. Both accept role
+    names — with no roles, authentication alone is required.
+    """
+
+    from corewishlib.auth import authorize, authorized_route as _authorized_route
+
+    from __PACKAGE_NAME__.api.dependencies.auth import get_current_user
 
 
-def _render_sample_only_seeders() -> str:
-    return dedent("""\
-        from datetime import datetime
-        from uuid import uuid4
+    def authorized(*roles: str):
+        """Dependency guard: `dependencies=[authorized("admin")]`."""
+        role_list = [role for role in roles if role]
+        return authorize(get_current_user, roles=role_list or None)
+
+
+    def authorize_route(route_factory, *route_args, roles: tuple[str, ...] = (), **route_kwargs):
+        """Decorator-style guard: `@authorize_route(router.get, "/path", roles=("admin",))`."""
+        role_list = [role for role in roles if role]
+        return _authorized_route(
+            route_factory,
+            *route_args,
+            current_user_dependency=get_current_user,
+            roles=role_list or None,
+            **route_kwargs,
+        )
+''')
+
+
+_AUTH_ROUTES = dedent('''\
+    """Auth endpoints: register, login, refresh, logout, current user.
+
+    CQRS flow: every endpoint builds a command/query and sends it through the
+    mediator. Refresh tokens are tracked as revocable sessions; access tokens
+    stay stateless and are validated purely by signature and expiry.
+    """
+
+    from fastapi import APIRouter, Depends, HTTPException, Request, status
+
+    from corewishlib.responses import success_response
+
+    from __PACKAGE_NAME__.api.dependencies.auth import get_current_user
+    from __PACKAGE_NAME__.application.user.commands.login import LoginCommand
+    from __PACKAGE_NAME__.application.user.commands.logout import LogoutCommand
+    from __PACKAGE_NAME__.application.user.commands.refresh_tokens import RefreshTokensCommand
+    from __PACKAGE_NAME__.application.user.commands.register_user import RegisterUserCommand
+    from __PACKAGE_NAME__.application.user.dto import LoginRequestDTO, RefreshTokenDTO, RegisterUserDTO
+
+    router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+    @router.post("/register")
+    async def register_user(payload: RegisterUserDTO, request: Request):
+        """Create a new user account (fails with 409 when the email is taken)."""
+        command = RegisterUserCommand(email=str(payload.email), password=payload.password, full_name=payload.full_name)
+        try:
+            user = await request.app.state.container.mediator.send(command)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        return success_response(message="User registered successfully", data=user.model_dump())
+
+
+    @router.post("/login")
+    async def login(payload: LoginRequestDTO, request: Request):
+        """Verify credentials and hand out an access/refresh token pair."""
+        command = LoginCommand(email=str(payload.email), password=payload.password)
+        result = await request.app.state.container.mediator.send(command)
+        if result is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+        return success_response(message="Login successful", data=result.model_dump())
+
+
+    @router.post("/refresh")
+    async def refresh(payload: RefreshTokenDTO, request: Request):
+        """Rotate tokens: the used refresh session is revoked and a new pair issued."""
+        command = RefreshTokensCommand(refresh_token=payload.refresh_token)
+        result = await request.app.state.container.mediator.send(command)
+        if result is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+        return success_response(message="Token refreshed successfully", data=result.model_dump())
+
+
+    @router.post("/logout")
+    async def logout(payload: RefreshTokenDTO, request: Request):
+        """Revoke the refresh session so it can no longer mint new tokens."""
+        revoked = await request.app.state.container.mediator.send(LogoutCommand(refresh_token=payload.refresh_token))
+        return success_response(message="Logout successful", data={"revoked": revoked})
+
+
+    @router.get("/me")
+    async def me(current_user=Depends(get_current_user)):
+        """Return the profile of the authenticated user."""
+        return success_response(message="Current user retrieved successfully", data=current_user.model_dump())
+''')
+
+
+_WEBSOCKET_NOTIFICATIONS = dedent('''\
+    """Demo websocket endpoint, discovered by corewishlib's register_websockets()."""
+
+    from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+
+    def register(app: FastAPI):
+        """Called automatically at startup by register_websockets()."""
+
+        @app.websocket("/ws/notifications")
+        async def notifications_socket(websocket: WebSocket):
+            # Simple echo socket — replace with your own notification logic.
+            await websocket.accept()
+            await websocket.send_json({"message": "Websocket connected", "service": "__SERVICE_NAME__"})
+            try:
+                while True:
+                    text = await websocket.receive_text()
+                    await websocket.send_json({"echo": text})
+            except WebSocketDisconnect:
+                pass
+''')
+
+
+# ---------------------------------------------------------------------------
+# Application layer (DTOs + services)
+# ---------------------------------------------------------------------------
+
+_SAMPLE_ITEM_DTO = dedent('''\
+    """DTOs for the sample-items feature (request/response models)."""
+
+    from datetime import datetime
+
+    from pydantic import BaseModel, Field
+
+    from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
+
+
+    class CreateSampleItemDTO(BaseModel):
+        """Request body for creating a sample item."""
+
+        name: str = Field(..., min_length=1, max_length=120)
+        description: str = Field(default="", max_length=500)
+        tags: list[str] = Field(default_factory=list)
+
+
+    class UpdateSampleItemDTO(BaseModel):
+        """Request body for updating an existing sample item."""
+
+        name: str = Field(..., min_length=1, max_length=120)
+        description: str = Field(default="", max_length=500)
+        tags: list[str] = Field(default_factory=list)
+
+
+    class SampleItemDTO(BaseModel):
+        """Response shape for a sample item."""
+
+        id: str
+        name: str
+        description: str
+        tags: list[str]
+        created_at: datetime
+
+
+    def to_sample_item_dto(entity: SampleItem) -> SampleItemDTO:
+        """Map the domain entity to its API-facing DTO (shared by all handlers)."""
+        return SampleItemDTO(
+            id=entity.id,
+            name=entity.name,
+            description=entity.description,
+            tags=entity.tags,
+            created_at=entity.created_at,
+        )
+''')
+
+
+_AUTH_DTO = dedent('''\
+    """DTOs for the auth feature (request/response models)."""
+
+    from datetime import datetime
+
+    from pydantic import BaseModel, EmailStr, Field
+
+    from __PACKAGE_NAME__.domain.entities.user import User
+
+
+    class RegisterUserDTO(BaseModel):
+        """Request body for user registration."""
+
+        email: EmailStr
+        password: str = Field(..., min_length=8)
+        full_name: str = Field(..., min_length=1, max_length=120)
+
+
+    class LoginRequestDTO(BaseModel):
+        """Request body for login."""
+
+        email: EmailStr
+        password: str
+
+
+    class RefreshTokenDTO(BaseModel):
+        """Request body carrying a refresh token (refresh + logout)."""
+
+        refresh_token: str
+
+
+    class AuthUserDTO(BaseModel):
+        """Public view of a user (never exposes the password hash)."""
+
+        id: str
+        email: EmailStr
+        full_name: str
+        roles: list[str]
+        is_active: bool
+        created_at: datetime
+        last_login_at: datetime | None = None
+
+
+    class AuthTokenResponseDTO(BaseModel):
+        """Token pair returned by login and refresh."""
+
+        access_token: str
+        refresh_token: str
+        token_type: str
+        expires_in: int
+        refresh_expires_in: int
+        user: AuthUserDTO
+
+
+    def to_auth_user_dto(user: User) -> AuthUserDTO:
+        """Map the domain user to its public DTO (shared by all auth handlers)."""
+        return AuthUserDTO(
+            id=user.id,
+            email=user.email,
+            full_name=user.full_name,
+            roles=user.roles,
+            is_active=user.is_active,
+            created_at=user.created_at,
+            last_login_at=user.last_login_at,
+        )
+''')
+
+
+_CREATE_SAMPLE_ITEM_COMMAND = dedent('''\
+    """Create-sample-item use case (write side).
+
+    CQRS: a command carries the intent to change state; its handler owns the
+    use-case logic. One command class -> exactly one handler.
+    """
+
+    from dataclasses import dataclass, field
+    from uuid import uuid4
+
+    from corewishlib.cqrs import Command
+    from corewishlib.utils import utc_now_naive
+
+    from __PACKAGE_NAME__.application.sample_item.dto import SampleItemDTO, to_sample_item_dto
+    from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+
+    @dataclass(slots=True)
+    class CreateSampleItemCommand(Command):
+        name: str
+        description: str = ""
+        tags: list[str] = field(default_factory=list)
+
+
+    class CreateSampleItemHandler:
+        def __init__(self, repository: SampleItemRepository):
+            self._repository = repository
+
+        async def handle(self, command: CreateSampleItemCommand) -> SampleItemDTO:
+            """Create and persist a new sample item."""
+            entity = SampleItem(
+                id=str(uuid4()),
+                name=command.name,
+                description=command.description,
+                tags=command.tags,
+                created_at=utc_now_naive(),
+            )
+            return to_sample_item_dto(await self._repository.add(entity))
+''')
+
+
+_UPDATE_SAMPLE_ITEM_COMMAND = dedent('''\
+    """Update-sample-item use case (write side)."""
+
+    from dataclasses import dataclass, field
+
+    from corewishlib.cqrs import Command
+
+    from __PACKAGE_NAME__.application.sample_item.dto import SampleItemDTO, to_sample_item_dto
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+
+    @dataclass(slots=True)
+    class UpdateSampleItemCommand(Command):
+        item_id: str
+        name: str
+        description: str = ""
+        tags: list[str] = field(default_factory=list)
+
+
+    class UpdateSampleItemHandler:
+        def __init__(self, repository: SampleItemRepository):
+            self._repository = repository
+
+        async def handle(self, command: UpdateSampleItemCommand) -> SampleItemDTO | None:
+            """Update an existing item; returns None when it does not exist."""
+            entity = await self._repository.get_by_id(command.item_id)
+            if entity is None:
+                return None
+            entity.name = command.name
+            entity.description = command.description
+            entity.tags = command.tags
+            return to_sample_item_dto(await self._repository.update(entity))
+''')
+
+
+_DELETE_SAMPLE_ITEM_COMMAND = dedent('''\
+    """Delete-sample-item use case (write side)."""
+
+    from dataclasses import dataclass
+
+    from corewishlib.cqrs import Command
+
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+
+    @dataclass(slots=True)
+    class DeleteSampleItemCommand(Command):
+        item_id: str
+
+
+    class DeleteSampleItemHandler:
+        def __init__(self, repository: SampleItemRepository):
+            self._repository = repository
+
+        async def handle(self, command: DeleteSampleItemCommand) -> bool:
+            """Delete the item. Returns False when it did not exist."""
+            return await self._repository.delete(command.item_id)
+''')
+
+
+_GET_SAMPLE_ITEM_QUERY = dedent('''\
+    """Get-sample-item use case (read side).
+
+    CQRS: a query is read-only — its handler never mutates state.
+    """
+
+    from dataclasses import dataclass
+
+    from corewishlib.cqrs import Query
+
+    from __PACKAGE_NAME__.application.sample_item.dto import SampleItemDTO, to_sample_item_dto
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+
+    @dataclass(slots=True)
+    class GetSampleItemQuery(Query):
+        item_id: str
+
+
+    class GetSampleItemHandler:
+        def __init__(self, repository: SampleItemRepository):
+            self._repository = repository
+
+        async def handle(self, query: GetSampleItemQuery) -> SampleItemDTO | None:
+            """Return one item, or None when it does not exist."""
+            entity = await self._repository.get_by_id(query.item_id)
+            return to_sample_item_dto(entity) if entity else None
+''')
+
+
+_LIST_SAMPLE_ITEMS_QUERY = dedent('''\
+    """List-sample-items use case (read side)."""
+
+    from dataclasses import dataclass
+
+    from corewishlib.cqrs import Query
+
+    from __PACKAGE_NAME__.application.sample_item.dto import SampleItemDTO, to_sample_item_dto
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+
+    @dataclass(slots=True)
+    class ListSampleItemsQuery(Query):
+        """No parameters — returns every item, newest first."""
+
+
+    class ListSampleItemsHandler:
+        def __init__(self, repository: SampleItemRepository):
+            self._repository = repository
+
+        async def handle(self, query: ListSampleItemsQuery) -> list[SampleItemDTO]:
+            return [to_sample_item_dto(entity) for entity in await self._repository.list_all()]
+''')
+
+
+_TOKEN_ISSUER = dedent('''\
+    """Shared token issuance used by the login and refresh command handlers.
+
+    Lives directly in the user feature slice because both handlers belong to
+    it — the handlers themselves stay thin and single-purpose.
+
+    Token strategy:
+    - Access tokens are stateless JWTs, validated by signature and expiry only.
+    - Refresh tokens are additionally tracked as revocable sessions (hashed);
+      refresh rotates the session, logout revokes it.
+    """
+
+    import hashlib
+    from datetime import datetime, timezone
+
+    from corewishlib.auth import JWTManager
+    from corewishlib.utils import utc_now_naive
+
+    from __PACKAGE_NAME__.application.user.dto import AuthTokenResponseDTO, to_auth_user_dto
+    from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
+    from __PACKAGE_NAME__.domain.entities.user import User
+    from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
+
+
+    def hash_token(token: str) -> str:
+        """Only a hash of the refresh token is ever stored, never the token itself."""
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+    class TokenIssuer:
+        def __init__(self, jwt_manager: JWTManager, refresh_token_session_repository: RefreshTokenSessionRepository):
+            self._jwt_manager = jwt_manager
+            self._refresh_sessions = refresh_token_session_repository
+
+        async def issue_for(self, user: User) -> AuthTokenResponseDTO:
+            """Create an access/refresh pair and persist the matching refresh session."""
+            token_pair = self._jwt_manager.create_token_pair(subject=user.id, username=user.email, roles=user.roles)
+            refresh_payload = self._jwt_manager.verify_token(token_pair.refresh_token, expected_type="refresh")
+            await self._refresh_sessions.add(
+                RefreshTokenSession(
+                    id=refresh_payload["jti"],
+                    user_id=user.id,
+                    token_hash=hash_token(token_pair.refresh_token),
+                    # Stored naive-UTC to match the database column convention.
+                    expires_at=datetime.fromtimestamp(refresh_payload["exp"], tz=timezone.utc).replace(tzinfo=None),
+                    created_at=utc_now_naive(),
+                    revoked_at=None,
+                )
+            )
+            return AuthTokenResponseDTO(
+                access_token=token_pair.access_token,
+                refresh_token=token_pair.refresh_token,
+                token_type=token_pair.token_type,
+                expires_in=token_pair.expires_in,
+                refresh_expires_in=token_pair.refresh_expires_in,
+                user=to_auth_user_dto(user),
+            )
+''')
+
+
+_REGISTER_USER_COMMAND = dedent('''\
+    """Register-user use case (write side).
+
+    Also demonstrates using an application port (IEmailSender): the handler
+    depends on the interface, the container injects the concrete adapter.
+    """
+
+    from dataclasses import dataclass
+    from uuid import uuid4
+
+    from corewishlib.auth import PasswordHasher
+    from corewishlib.cqrs import Command
+
+    from __PACKAGE_NAME__.application.common.interfaces import IEmailSender
+    from __PACKAGE_NAME__.application.user.dto import AuthUserDTO, to_auth_user_dto
+    from __PACKAGE_NAME__.domain.entities.user import User
+    from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
+
+
+    @dataclass(slots=True)
+    class RegisterUserCommand(Command):
+        email: str
+        password: str
+        full_name: str
+
+
+    class RegisterUserHandler:
+        def __init__(self, user_repository: UserRepository, password_hasher: PasswordHasher, email_sender: IEmailSender):
+            self._users = user_repository
+            self._password_hasher = password_hasher
+            self._email_sender = email_sender
+
+        async def handle(self, command: RegisterUserCommand) -> AuthUserDTO:
+            """Create a user with the default 'user' role. Raises ValueError on duplicate email."""
+            existing = await self._users.get_by_email(command.email)
+            if existing is not None:
+                raise ValueError("A user with this email already exists")
+            user = User(
+                id=str(uuid4()),
+                email=command.email.lower(),
+                full_name=command.full_name,
+                password_hash=self._password_hasher.hash_password(command.password),
+                roles=["user"],
+                is_active=True,
+            )
+            created = await self._users.add(user)
+            # Port in action: which sender runs is decided in the container.
+            await self._email_sender.send(
+                to=created.email,
+                subject="Welcome to __SERVICE_NAME__",
+                body=f"Hi {created.full_name}, your account is ready.",
+            )
+            return to_auth_user_dto(created)
+''')
+
+
+_LOGIN_COMMAND = dedent('''\
+    """Login use case (write side — updates last_login_at and creates a refresh session)."""
+
+    from dataclasses import dataclass
+
+    from corewishlib.auth import PasswordHasher
+    from corewishlib.cqrs import Command
+    from corewishlib.utils import utc_now_naive
+
+    from __PACKAGE_NAME__.application.user.dto import AuthTokenResponseDTO
+    from __PACKAGE_NAME__.application.user.token_issuer import TokenIssuer
+    from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
+
+
+    @dataclass(slots=True)
+    class LoginCommand(Command):
+        email: str
+        password: str
+
+
+    class LoginHandler:
+        def __init__(self, user_repository: UserRepository, password_hasher: PasswordHasher, token_issuer: TokenIssuer):
+            self._users = user_repository
+            self._password_hasher = password_hasher
+            self._token_issuer = token_issuer
+
+        async def handle(self, command: LoginCommand) -> AuthTokenResponseDTO | None:
+            """Verify credentials; returns None on any failure (no detail leaks)."""
+            user = await self._users.get_by_email(command.email)
+            if user is None or not user.is_active:
+                return None
+            if not self._password_hasher.verify_password(command.password, user.password_hash):
+                return None
+            user.last_login_at = utc_now_naive()
+            user = await self._users.update(user)
+            return await self._token_issuer.issue_for(user)
+''')
+
+
+_REFRESH_TOKENS_COMMAND = dedent('''\
+    """Refresh-tokens use case (write side — rotates the refresh session)."""
+
+    from dataclasses import dataclass
+
+    from corewishlib.auth import JWTManager
+    from corewishlib.cqrs import Command
+
+    from __PACKAGE_NAME__.application.user.dto import AuthTokenResponseDTO
+    from __PACKAGE_NAME__.application.user.token_issuer import TokenIssuer, hash_token
+    from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
+    from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
+
+
+    @dataclass(slots=True)
+    class RefreshTokensCommand(Command):
+        refresh_token: str
+
+
+    class RefreshTokensHandler:
+        def __init__(
+            self,
+            user_repository: UserRepository,
+            refresh_token_session_repository: RefreshTokenSessionRepository,
+            jwt_manager: JWTManager,
+            token_issuer: TokenIssuer,
+        ):
+            self._users = user_repository
+            self._refresh_sessions = refresh_token_session_repository
+            self._jwt_manager = jwt_manager
+            self._token_issuer = token_issuer
+
+        async def handle(self, command: RefreshTokensCommand) -> AuthTokenResponseDTO | None:
+            """Rotate the token pair: validate + revoke the old session, issue a new one."""
+            try:
+                payload = self._jwt_manager.verify_token(command.refresh_token, expected_type="refresh")
+            except Exception:
+                return None
+            session = await self._refresh_sessions.get_active(payload["jti"])
+            if session is None or session.token_hash != hash_token(command.refresh_token):
+                return None
+            user = await self._users.get_by_id(payload["sub"])
+            if user is None or not user.is_active:
+                return None
+            await self._refresh_sessions.revoke(payload["jti"])
+            return await self._token_issuer.issue_for(user)
+''')
+
+
+_LOGOUT_COMMAND = dedent('''\
+    """Logout use case (write side — revokes the refresh session)."""
+
+    from dataclasses import dataclass
+
+    from corewishlib.auth import JWTManager
+    from corewishlib.cqrs import Command
+
+    from __PACKAGE_NAME__.application.user.token_issuer import hash_token
+    from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
+
+
+    @dataclass(slots=True)
+    class LogoutCommand(Command):
+        refresh_token: str
+
+
+    class LogoutHandler:
+        def __init__(self, refresh_token_session_repository: RefreshTokenSessionRepository, jwt_manager: JWTManager):
+            self._refresh_sessions = refresh_token_session_repository
+            self._jwt_manager = jwt_manager
+
+        async def handle(self, command: LogoutCommand) -> bool:
+            """Revoke the refresh session. Returns False when it was already inactive."""
+            try:
+                payload = self._jwt_manager.verify_token(command.refresh_token, expected_type="refresh")
+            except Exception:
+                return False
+            session = await self._refresh_sessions.get_active(payload["jti"])
+            if session is None or session.token_hash != hash_token(command.refresh_token):
+                return False
+            return await self._refresh_sessions.revoke(payload["jti"])
+''')
+
+
+_GET_CURRENT_USER_QUERY = dedent('''\
+    """Current-user lookup (read side) — used by the authentication dependency."""
+
+    from dataclasses import dataclass
+
+    from corewishlib.auth import JWTManager
+    from corewishlib.cqrs import Query
+
+    from __PACKAGE_NAME__.application.user.dto import AuthUserDTO, to_auth_user_dto
+    from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
+
+
+    @dataclass(slots=True)
+    class GetCurrentUserQuery(Query):
+        access_token: str
+
+
+    class GetCurrentUserHandler:
+        def __init__(self, user_repository: UserRepository, jwt_manager: JWTManager):
+            self._users = user_repository
+            self._jwt_manager = jwt_manager
+
+        async def handle(self, query: GetCurrentUserQuery) -> AuthUserDTO | None:
+            """Resolve the user behind an access token; None when invalid/expired."""
+            try:
+                payload = self._jwt_manager.verify_token(query.access_token, expected_type="access")
+            except Exception:
+                return None
+            user = await self._users.get_by_id(payload["sub"])
+            if user is None or not user.is_active:
+                return None
+            return to_auth_user_dto(user)
+''')
+
+
+# ---------------------------------------------------------------------------
+# Application service ports (.NET-style: interface here, concrete in infrastructure)
+# ---------------------------------------------------------------------------
+
+_APPLICATION_INTERFACES = dedent('''\
+    """Application-layer service contracts (ports).
+
+    Same idea as .NET Clean Architecture's Application/Common/Interfaces:
+    the interface lives here, the concrete implementation lives in
+    infrastructure/services, and the container decides which implementation
+    to inject. Handlers depend only on these abstractions — swapping SMTP for
+    SendGrid (or a fake in tests) never touches application code.
+
+    Add your own ports here (IPaymentGateway, ISmsSender, IClock, ...).
+    """
+
+    from abc import ABC, abstractmethod
+
+
+    class IEmailSender(ABC):
+        """Outbound email port."""
+
+        @abstractmethod
+        async def send(self, to: str, subject: str, body: str) -> None:
+            """Deliver an email to a single recipient."""
+''')
+
+
+_CONSOLE_EMAIL_SENDER = dedent('''\
+    """Development email sender: writes emails to the log instead of SMTP.
+
+    Concrete adapter for the IEmailSender port. Replace it with a real
+    implementation (SMTP, SendGrid, ...) and swap the class in
+    infrastructure/bootstrap/container.py — no handler changes required.
+    """
+
+    from loguru import logger
+
+    from __PACKAGE_NAME__.application.common.interfaces import IEmailSender
+
+
+    class ConsoleEmailSender(IEmailSender):
+        async def send(self, to: str, subject: str, body: str) -> None:
+            logger.info(f"[email -> {to}] {subject} | {body}")
+''')
+
+
+# ---------------------------------------------------------------------------
+# Domain layer (entities + repository contracts)
+# ---------------------------------------------------------------------------
+
+_SAMPLE_ITEM_ENTITY = dedent('''\
+    """SampleItem domain entity — plain data, no framework dependencies."""
+
+    from dataclasses import dataclass, field
+    from datetime import datetime
+
+    from corewishlib.utils import utc_now_naive
+
+
+    @dataclass(slots=True)
+    class SampleItem:
+        id: str
+        name: str
+        description: str
+        tags: list[str] = field(default_factory=list)
+        # Timestamps are naive UTC so they round-trip cleanly through the database.
+        created_at: datetime = field(default_factory=utc_now_naive)
+''')
+
+
+_USER_ENTITY = dedent('''\
+    """User domain entity — plain data, no framework dependencies."""
+
+    from dataclasses import dataclass, field
+    from datetime import datetime
+
+    from corewishlib.utils import utc_now_naive
+
+
+    @dataclass(slots=True)
+    class User:
+        id: str
+        email: str
+        full_name: str
+        password_hash: str
+        roles: list[str] = field(default_factory=lambda: ["user"])
+        is_active: bool = True
+        # Timestamps are naive UTC so they round-trip cleanly through the database.
+        created_at: datetime = field(default_factory=utc_now_naive)
+        last_login_at: datetime | None = None
+''')
+
+
+_REFRESH_SESSION_ENTITY = dedent('''\
+    """RefreshTokenSession domain entity.
+
+    One row per issued refresh token; `id` equals the token's JWT `jti` claim
+    and only a hash of the token itself is kept.
+    """
+
+    from dataclasses import dataclass
+    from datetime import datetime
+
+
+    @dataclass(slots=True)
+    class RefreshTokenSession:
+        id: str
+        user_id: str
+        token_hash: str
+        expires_at: datetime
+        created_at: datetime
+        revoked_at: datetime | None = None
+''')
+
+
+_SAMPLE_ITEM_REPOSITORY_CONTRACT = dedent('''\
+    """Repository contract for sample items (domain layer).
+
+    Implementations live in infrastructure; the application layer depends
+    only on this abstraction.
+    """
+
+    from abc import ABC, abstractmethod
+
+    from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
+
+
+    class SampleItemRepository(ABC):
+        @abstractmethod
+        async def add(self, item: SampleItem) -> SampleItem:
+            """Persist a new item and return it."""
+
+        @abstractmethod
+        async def get_by_id(self, item_id: str) -> SampleItem | None:
+            """Return the item, or None when it does not exist."""
+
+        @abstractmethod
+        async def list_all(self) -> list[SampleItem]:
+            """Return all items, newest first."""
+
+        @abstractmethod
+        async def update(self, item: SampleItem) -> SampleItem:
+            """Persist changes to an existing item."""
+
+        @abstractmethod
+        async def delete(self, item_id: str) -> bool:
+            """Remove the item. Returns False when it did not exist."""
+''')
+
+
+_USER_REPOSITORY_CONTRACT = dedent('''\
+    """Repository contract for users (domain layer)."""
+
+    from abc import ABC, abstractmethod
+
+    from __PACKAGE_NAME__.domain.entities.user import User
+
+
+    class UserRepository(ABC):
+        @abstractmethod
+        async def add(self, user: User) -> User:
+            """Persist a new user and return it."""
+
+        @abstractmethod
+        async def update(self, user: User) -> User:
+            """Persist changes to an existing user."""
+
+        @abstractmethod
+        async def get_by_id(self, user_id: str) -> User | None:
+            """Return the user, or None when it does not exist."""
+
+        @abstractmethod
+        async def get_by_email(self, email: str) -> User | None:
+            """Return the user matching the (case-insensitive) email."""
+''')
+
+
+_REFRESH_SESSION_REPOSITORY_CONTRACT = dedent('''\
+    """Repository contract for refresh token sessions (domain layer)."""
+
+    from abc import ABC, abstractmethod
+
+    from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
+
+
+    class RefreshTokenSessionRepository(ABC):
+        @abstractmethod
+        async def add(self, session: RefreshTokenSession) -> RefreshTokenSession:
+            """Persist a new refresh session."""
+
+        @abstractmethod
+        async def get_active(self, token_id: str) -> RefreshTokenSession | None:
+            """Return the session when it exists, is not revoked, and has not expired."""
+
+        @abstractmethod
+        async def revoke(self, token_id: str) -> bool:
+            """Mark the session revoked. Returns False when it was already inactive."""
+''')
+
+
+# ---------------------------------------------------------------------------
+# Infrastructure layer — database
+# ---------------------------------------------------------------------------
+
+_DATABASE_BASE = dedent('''\
+    """SQLAlchemy declarative base (2.0 style)."""
+
+    from sqlalchemy.orm import DeclarativeBase
+
+
+    class Base(DeclarativeBase):
+        """Base class shared by every ORM model in this service."""
+''')
+
+
+_DATABASE_SESSION = dedent('''\
+    """Database engine and session factory."""
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from __PACKAGE_NAME__.infrastructure.config.settings import settings
+
+    engine_kwargs = {}
+    if settings.DATABASE_URL.startswith("sqlite"):
+        # SQLite connections are single-thread by default; FastAPI serves sync
+        # work from a thread pool, so cross-thread usage must be allowed.
+        engine_kwargs["connect_args"] = {"check_same_thread": False}
+
+    engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
+
+    # expire_on_commit=False keeps returned objects usable after commit.
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+''')
+
+
+_SAMPLE_ITEM_MODEL = dedent('''\
+    """ORM mapping for the sample_items table (SQLAlchemy 2.0 typed style)."""
+
+    from datetime import datetime
+
+    from sqlalchemy import JSON, String
+    from sqlalchemy.orm import Mapped, mapped_column
+
+    from __PACKAGE_NAME__.infrastructure.database.base import Base
+
+
+    class SampleItemModel(Base):
+        __tablename__ = "sample_items"
+
+        id: Mapped[str] = mapped_column(String(36), primary_key=True)
+        name: Mapped[str] = mapped_column(String(120))
+        description: Mapped[str] = mapped_column(String(500), default="")
+        tags: Mapped[list] = mapped_column(JSON, default=list)
+        created_at: Mapped[datetime]
+''')
+
+
+_USER_MODEL = dedent('''\
+    """ORM mapping for the users table (SQLAlchemy 2.0 typed style)."""
+
+    from datetime import datetime
+
+    from sqlalchemy import JSON, String
+    from sqlalchemy.orm import Mapped, mapped_column
+
+    from __PACKAGE_NAME__.infrastructure.database.base import Base
+
+
+    class UserModel(Base):
+        __tablename__ = "users"
+
+        id: Mapped[str] = mapped_column(String(36), primary_key=True)
+        email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+        full_name: Mapped[str] = mapped_column(String(120))
+        password_hash: Mapped[str] = mapped_column(String(512))
+        roles: Mapped[list] = mapped_column(JSON, default=list)
+        is_active: Mapped[bool] = mapped_column(default=True)
+        created_at: Mapped[datetime]
+        last_login_at: Mapped[datetime | None]
+''')
+
+
+_REFRESH_SESSION_MODEL = dedent('''\
+    """ORM mapping for the refresh_token_sessions table (SQLAlchemy 2.0 typed style)."""
+
+    from datetime import datetime
+
+    from sqlalchemy import String
+    from sqlalchemy.orm import Mapped, mapped_column
+
+    from __PACKAGE_NAME__.infrastructure.database.base import Base
+
+
+    class RefreshTokenSessionModel(Base):
+        __tablename__ = "refresh_token_sessions"
+
+        # The id is the refresh token's JWT `jti` claim.
+        id: Mapped[str] = mapped_column(String(64), primary_key=True)
+        user_id: Mapped[str] = mapped_column(String(36), index=True)
+        token_hash: Mapped[str] = mapped_column(String(128))
+        expires_at: Mapped[datetime]
+        created_at: Mapped[datetime]
+        revoked_at: Mapped[datetime | None]
+''')
+
+
+def _render_models_init(include_auth: bool) -> str:
+    """models/__init__ re-exports every model so Alembic and tests see all tables."""
+    if include_auth:
+        return dedent('''\
+            """ORM models. Importing this package registers every table on Base.metadata."""
+
+            from __PACKAGE_NAME__.infrastructure.database.models.refresh_token_session_model import RefreshTokenSessionModel
+            from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
+            from __PACKAGE_NAME__.infrastructure.database.models.user_model import UserModel
+
+            __all__ = ["RefreshTokenSessionModel", "SampleItemModel", "UserModel"]
+        ''')
+    return dedent('''\
+        """ORM models. Importing this package registers every table on Base.metadata."""
 
         from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
 
+        __all__ = ["SampleItemModel"]
+    ''')
 
-        def register_seeders(registry) -> None:
-            registry.register("sample_items", seed_sample_items)
+
+# ---------------------------------------------------------------------------
+# Infrastructure layer — repositories (SQLAlchemy + in-memory)
+# ---------------------------------------------------------------------------
+
+_SQLALCHEMY_SAMPLE_ITEM_REPOSITORY = dedent('''\
+    """SQLAlchemy implementation of the SampleItemRepository contract."""
+
+    from sqlalchemy import select
+
+    from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+    from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
 
 
-        def seed_sample_items(session, settings) -> None:
-            if session.query(SampleItemModel).count() > 0:
+    class SQLAlchemySampleItemRepository(SampleItemRepository):
+        def __init__(self, session_factory):
+            self._session_factory = session_factory
+
+        async def add(self, item: SampleItem) -> SampleItem:
+            with self._session_factory() as session:
+                session.add(SampleItemModel(
+                    id=item.id,
+                    name=item.name,
+                    description=item.description,
+                    tags=item.tags,
+                    created_at=item.created_at,
+                ))
+                session.commit()
+            return item
+
+        async def get_by_id(self, item_id: str) -> SampleItem | None:
+            with self._session_factory() as session:
+                model = session.get(SampleItemModel, item_id)
+                return self._to_domain(model) if model else None
+
+        async def list_all(self) -> list[SampleItem]:
+            with self._session_factory() as session:
+                models = session.scalars(
+                    select(SampleItemModel).order_by(SampleItemModel.created_at.desc())
+                ).all()
+                return [self._to_domain(model) for model in models]
+
+        async def update(self, item: SampleItem) -> SampleItem:
+            with self._session_factory() as session:
+                model = session.get(SampleItemModel, item.id)
+                if model is None:
+                    raise ValueError(f"Sample item {item.id} does not exist")
+                model.name = item.name
+                model.description = item.description
+                model.tags = item.tags
+                session.commit()
+            return item
+
+        async def delete(self, item_id: str) -> bool:
+            with self._session_factory() as session:
+                model = session.get(SampleItemModel, item_id)
+                if model is None:
+                    return False
+                session.delete(model)
+                session.commit()
+                return True
+
+        @staticmethod
+        def _to_domain(model: SampleItemModel) -> SampleItem:
+            """Map the ORM row back to the pure domain entity."""
+            return SampleItem(
+                id=model.id,
+                name=model.name,
+                description=model.description,
+                tags=list(model.tags or []),
+                created_at=model.created_at,
+            )
+''')
+
+
+_SQLALCHEMY_USER_REPOSITORY = dedent('''\
+    """SQLAlchemy implementation of the UserRepository contract."""
+
+    from sqlalchemy import select
+
+    from __PACKAGE_NAME__.domain.entities.user import User
+    from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
+    from __PACKAGE_NAME__.infrastructure.database.models.user_model import UserModel
+
+
+    class SQLAlchemyUserRepository(UserRepository):
+        def __init__(self, session_factory):
+            self._session_factory = session_factory
+
+        async def add(self, user: User) -> User:
+            with self._session_factory() as session:
+                session.add(UserModel(
+                    id=user.id,
+                    email=user.email,
+                    full_name=user.full_name,
+                    password_hash=user.password_hash,
+                    roles=user.roles,
+                    is_active=user.is_active,
+                    created_at=user.created_at,
+                    last_login_at=user.last_login_at,
+                ))
+                session.commit()
+            return user
+
+        async def update(self, user: User) -> User:
+            with self._session_factory() as session:
+                model = session.get(UserModel, user.id)
+                if model is None:
+                    raise ValueError(f"User {user.id} does not exist")
+                model.email = user.email
+                model.full_name = user.full_name
+                model.password_hash = user.password_hash
+                model.roles = user.roles
+                model.is_active = user.is_active
+                model.last_login_at = user.last_login_at
+                session.commit()
+            return user
+
+        async def get_by_id(self, user_id: str) -> User | None:
+            with self._session_factory() as session:
+                model = session.get(UserModel, user_id)
+                return self._to_domain(model) if model else None
+
+        async def get_by_email(self, email: str) -> User | None:
+            with self._session_factory() as session:
+                model = session.scalar(select(UserModel).where(UserModel.email == str(email).lower()))
+                return self._to_domain(model) if model else None
+
+        @staticmethod
+        def _to_domain(model: UserModel) -> User:
+            """Map the ORM row back to the pure domain entity."""
+            return User(
+                id=model.id,
+                email=model.email,
+                full_name=model.full_name,
+                password_hash=model.password_hash,
+                roles=list(model.roles or []),
+                is_active=model.is_active,
+                created_at=model.created_at,
+                last_login_at=model.last_login_at,
+            )
+''')
+
+
+_SQLALCHEMY_REFRESH_SESSION_REPOSITORY = dedent('''\
+    """SQLAlchemy implementation of the RefreshTokenSessionRepository contract.
+
+    Optionally caches active sessions in Redis (write-through with TTL) so the
+    hot refresh path avoids a database roundtrip. Works fine without Redis.
+    """
+
+    import json
+
+    from corewishlib.utils import utc_now_naive
+
+    from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
+    from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
+    from __PACKAGE_NAME__.infrastructure.database.models.refresh_token_session_model import RefreshTokenSessionModel
+
+
+    class SQLAlchemyRefreshTokenSessionRepository(RefreshTokenSessionRepository):
+        def __init__(self, session_factory, redis_client=None, redis_prefix: str = "refresh_session:"):
+            self._session_factory = session_factory
+            self._redis_client = redis_client
+            self._redis_prefix = redis_prefix
+
+        def set_redis_client(self, redis_client) -> None:
+            """Attach the Redis cache after startup (the client is created asynchronously)."""
+            self._redis_client = redis_client
+
+        async def add(self, session: RefreshTokenSession) -> RefreshTokenSession:
+            with self._session_factory() as db:
+                db.add(RefreshTokenSessionModel(
+                    id=session.id,
+                    user_id=session.user_id,
+                    token_hash=session.token_hash,
+                    expires_at=session.expires_at,
+                    created_at=session.created_at,
+                    revoked_at=session.revoked_at,
+                ))
+                db.commit()
+            await self._cache(session)
+            return session
+
+        async def get_active(self, token_id: str) -> RefreshTokenSession | None:
+            cached = await self._get_cached(token_id)
+            if cached is not None:
+                return cached
+            with self._session_factory() as db:
+                model = db.get(RefreshTokenSessionModel, token_id)
+                if model is None or model.revoked_at is not None or model.expires_at <= utc_now_naive():
+                    return None
+                session = self._to_domain(model)
+            await self._cache(session)
+            return session
+
+        async def revoke(self, token_id: str) -> bool:
+            revoked = False
+            with self._session_factory() as db:
+                model = db.get(RefreshTokenSessionModel, token_id)
+                if model is not None and model.revoked_at is None:
+                    model.revoked_at = utc_now_naive()
+                    db.commit()
+                    revoked = True
+            await self._delete_cached(token_id)
+            return revoked
+
+        # --- Redis cache helpers (no-ops when Redis is not attached) ---
+
+        async def _cache(self, session: RefreshTokenSession) -> None:
+            if self._redis_client is None:
                 return
-            session.add_all([
-                SampleItemModel(
-                    id=str(uuid4()),
-                    name="Starter Item",
-                    description="Seeded sample item for local development",
-                    tags=["seed", "demo"],
-                    created_at=datetime.utcnow(),
-                ),
-                SampleItemModel(
-                    id=str(uuid4()),
-                    name="Second Item",
-                    description="Another seeded item",
-                    tags=["seed"],
-                    created_at=datetime.utcnow(),
-                ),
-            ])
-    """)
+            ttl = int((session.expires_at - utc_now_naive()).total_seconds())
+            if ttl <= 0:
+                return
+            payload = json.dumps({
+                "id": session.id,
+                "user_id": session.user_id,
+                "token_hash": session.token_hash,
+                "expires_at": session.expires_at.isoformat(),
+                "created_at": session.created_at.isoformat(),
+            })
+            await self._redis_client.setex(f"{self._redis_prefix}{session.id}", ttl, payload)
+
+        async def _get_cached(self, token_id: str) -> RefreshTokenSession | None:
+            if self._redis_client is None:
+                return None
+            raw = await self._redis_client.get(f"{self._redis_prefix}{token_id}")
+            if not raw:
+                return None
+            from datetime import datetime
+
+            data = json.loads(raw)
+            return RefreshTokenSession(
+                id=data["id"],
+                user_id=data["user_id"],
+                token_hash=data["token_hash"],
+                expires_at=datetime.fromisoformat(data["expires_at"]),
+                created_at=datetime.fromisoformat(data["created_at"]),
+                revoked_at=None,
+            )
+
+        async def _delete_cached(self, token_id: str) -> None:
+            if self._redis_client is None:
+                return
+            await self._redis_client.delete(f"{self._redis_prefix}{token_id}")
+
+        @staticmethod
+        def _to_domain(model: RefreshTokenSessionModel) -> RefreshTokenSession:
+            return RefreshTokenSession(
+                id=model.id,
+                user_id=model.user_id,
+                token_hash=model.token_hash,
+                expires_at=model.expires_at,
+                created_at=model.created_at,
+                revoked_at=model.revoked_at,
+            )
+''')
 
 
-def _build_integration_sections(
-    include_redis: bool,
-    include_rabbitmq: bool,
-    include_minio: bool,
-    include_vectordb: bool,
-    include_consul: bool,
-) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
-    import_lines: list[str] = []
-    startup_lines: list[str] = []
-    shutdown_lines: list[str] = []
-    attribute_lines: list[str] = []
-    summary_lines: list[str] = []
+_IN_MEMORY_SAMPLE_ITEM_REPOSITORY = dedent('''\
+    """In-memory implementation of SampleItemRepository (no database required).
 
-    # Event bus is always included — zero-cost, enables decoupled domain events
-    import_lines.append("from corewishlib.events import EventBus")
-    startup_lines.append("        self.event_bus = EventBus()")
+    Data is lost on restart — intended for development and lightweight services.
+    """
 
-    if include_redis:
-        import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.redis_client import create_redis_client")
-        startup_lines.append('        self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, lambda: create_redis_client(self.settings))')
-        summary_lines.append('            "redis": self.redis_client is not None,')
-    else:
-        startup_lines.append("        self.redis_client = None")
-
-    if include_rabbitmq:
-        import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.rabbitmq_client import create_rabbitmq_publisher")
-        startup_lines.append('        self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, lambda: create_rabbitmq_publisher(self.settings))')
-        shutdown_lines.append("        if self.rabbitmq_publisher is not None:")
-        shutdown_lines.append("            self.rabbitmq_publisher.close()")
-        summary_lines.append('            "rabbitmq": self.rabbitmq_publisher is not None,')
-    else:
-        startup_lines.append("        self.rabbitmq_publisher = None")
-
-    if include_minio:
-        import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.minio_client import create_minio_service")
-        startup_lines.append('        self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, lambda: create_minio_service(self.settings))')
-        shutdown_lines.append("        if self.minio_service is not None:")
-        shutdown_lines.append("            self.minio_service.close()")
-        summary_lines.append('            "minio": self.minio_service is not None,')
-    else:
-        startup_lines.append("        self.minio_service = None")
-
-    if include_vectordb:
-        import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.vectordb_client import create_vector_db_service")
-        startup_lines.append('        self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, lambda: create_vector_db_service(self.settings))')
-        shutdown_lines.append("        if self.vector_db_service is not None:")
-        shutdown_lines.append("            await self.vector_db_service.close()")
-        summary_lines.append('            "vector_db": self.vector_db_service is not None,')
-    else:
-        startup_lines.append("        self.vector_db_service = None")
-
-    if include_consul:
-        import_lines.append("from __PACKAGE_NAME__.infrastructure.integrations.consul_client import create_consul_service")
-        startup_lines.append('        self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, lambda: create_consul_service(self.settings))')
-        summary_lines.append('            "consul": self.consul_service is not None,')
-    else:
-        startup_lines.append("        self.consul_service = None")
-
-    return import_lines, startup_lines, shutdown_lines, attribute_lines, summary_lines
+    from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
 
 
-def _render_container_no_persistence(
+    class InMemorySampleItemRepository(SampleItemRepository):
+        def __init__(self):
+            self._items: dict[str, SampleItem] = {}
+
+        async def add(self, item: SampleItem) -> SampleItem:
+            self._items[item.id] = item
+            return item
+
+        async def get_by_id(self, item_id: str) -> SampleItem | None:
+            return self._items.get(item_id)
+
+        async def list_all(self) -> list[SampleItem]:
+            return sorted(self._items.values(), key=lambda item: item.created_at, reverse=True)
+
+        async def update(self, item: SampleItem) -> SampleItem:
+            self._items[item.id] = item
+            return item
+
+        async def delete(self, item_id: str) -> bool:
+            return self._items.pop(item_id, None) is not None
+''')
+
+
+_IN_MEMORY_USER_REPOSITORY = dedent('''\
+    """In-memory implementation of UserRepository (no database required)."""
+
+    from __PACKAGE_NAME__.domain.entities.user import User
+    from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
+
+
+    class InMemoryUserRepository(UserRepository):
+        def __init__(self):
+            self._users: dict[str, User] = {}
+            # Secondary index: lowercase email -> user id.
+            self._users_by_email: dict[str, str] = {}
+
+        async def add(self, user: User) -> User:
+            self._users[user.id] = user
+            self._users_by_email[user.email.lower()] = user.id
+            return user
+
+        async def update(self, user: User) -> User:
+            self._users[user.id] = user
+            self._users_by_email[user.email.lower()] = user.id
+            return user
+
+        async def get_by_id(self, user_id: str) -> User | None:
+            return self._users.get(user_id)
+
+        async def get_by_email(self, email: str) -> User | None:
+            user_id = self._users_by_email.get(str(email).lower())
+            return self._users.get(user_id) if user_id else None
+''')
+
+
+_IN_MEMORY_REFRESH_SESSION_REPOSITORY = dedent('''\
+    """In-memory implementation of RefreshTokenSessionRepository (no database required)."""
+
+    from corewishlib.utils import utc_now_naive
+
+    from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
+    from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
+
+
+    class InMemoryRefreshTokenSessionRepository(RefreshTokenSessionRepository):
+        def __init__(self):
+            self._sessions: dict[str, RefreshTokenSession] = {}
+
+        async def add(self, session: RefreshTokenSession) -> RefreshTokenSession:
+            self._sessions[session.id] = session
+            return session
+
+        async def get_active(self, token_id: str) -> RefreshTokenSession | None:
+            session = self._sessions.get(token_id)
+            if session is None or session.revoked_at is not None or session.expires_at <= utc_now_naive():
+                return None
+            return session
+
+        async def revoke(self, token_id: str) -> bool:
+            session = self._sessions.get(token_id)
+            if session is None or session.revoked_at is not None:
+                return False
+            session.revoked_at = utc_now_naive()
+            return True
+''')
+
+
+# ---------------------------------------------------------------------------
+# Infrastructure layer — service container
+# ---------------------------------------------------------------------------
+
+def _render_container(
+    include_persistence: bool,
     include_auth: bool,
     include_redis: bool,
     include_rabbitmq: bool,
@@ -867,33 +2392,80 @@ def _render_container_no_persistence(
     include_vectordb: bool,
     include_consul: bool,
 ) -> str:
-    import_lines, startup_lines, shutdown_lines, _, summary_lines = _build_integration_sections(
-        include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul
-    )
-    if include_auth and include_redis:
-        startup_lines.insert(1, "        self.refresh_token_session_repository.set_redis_client(self.redis_client)")
-    base_imports = [
+    """Service container: one renderer for every persistence/auth combination."""
+    imports = [
+        "from corewishlib.cqrs import Mediator",
+        "from corewishlib.events import EventBus",
         "from corewishlib.process import HealthTracker",
-        "from __PACKAGE_NAME__.application.services.sample_item_service import SampleItemService",
-        "from __PACKAGE_NAME__.infrastructure.repositories.in_memory_sample_item_repository import InMemorySampleItemRepository",
     ]
+    if include_auth:
+        imports.insert(0, "from corewishlib.auth import JWTManager, PasswordHasher")
+
+    app_imports = [
+        "from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand, CreateSampleItemHandler",
+        "from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand, DeleteSampleItemHandler",
+        "from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand, UpdateSampleItemHandler",
+        "from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemHandler, GetSampleItemQuery",
+        "from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsHandler, ListSampleItemsQuery",
+        "from __PACKAGE_NAME__.infrastructure.services.console_email_sender import ConsoleEmailSender",
+    ]
+    if include_auth:
+        app_imports += [
+            "from __PACKAGE_NAME__.application.user.commands.login import LoginCommand, LoginHandler",
+            "from __PACKAGE_NAME__.application.user.commands.logout import LogoutCommand, LogoutHandler",
+            "from __PACKAGE_NAME__.application.user.commands.refresh_tokens import RefreshTokensCommand, RefreshTokensHandler",
+            "from __PACKAGE_NAME__.application.user.commands.register_user import RegisterUserCommand, RegisterUserHandler",
+            "from __PACKAGE_NAME__.application.user.queries.get_current_user import GetCurrentUserHandler, GetCurrentUserQuery",
+            "from __PACKAGE_NAME__.application.user.token_issuer import TokenIssuer",
+        ]
+    if include_persistence:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal")
+
+    if include_redis:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.redis_client import create_redis_client")
+    if include_rabbitmq:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.rabbitmq_client import create_rabbitmq_publisher")
+    if include_minio:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.minio_client import create_minio_service")
+    if include_vectordb:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.vectordb_client import create_vector_db_service")
+    if include_consul:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.consul_client import create_consul_service")
+
+    if include_persistence:
+        app_imports.append(
+            "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_sample_item_repository import SQLAlchemySampleItemRepository"
+        )
+        if include_auth:
+            app_imports += [
+                "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_refresh_token_session_repository import SQLAlchemyRefreshTokenSessionRepository",
+                "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository",
+            ]
+    else:
+        app_imports.append(
+            "from __PACKAGE_NAME__.infrastructure.repositories.in_memory_sample_item_repository import InMemorySampleItemRepository"
+        )
+        if include_auth:
+            app_imports += [
+                "from __PACKAGE_NAME__.infrastructure.repositories.in_memory_refresh_token_session_repository import InMemoryRefreshTokenSessionRepository",
+                "from __PACKAGE_NAME__.infrastructure.repositories.in_memory_user_repository import InMemoryUserRepository",
+            ]
+    app_imports.sort()
+
     init_lines = [
         "        self.settings = settings",
+        "        # Tracks per-component health, surfaced at /api/v1/system/info.",
         "        self.health_tracker = HealthTracker()",
-        "        self.sample_item_repository = InMemorySampleItemRepository()",
-        "        self.sample_item_service = SampleItemService(self.sample_item_repository)",
+        "        # In-process domain event bus: subscribe handlers with @self.event_bus.subscribe(EventType).",
+        "        self.event_bus = EventBus()",
+        "",
+        "        # --- Application ports (interface in application/common, concrete chosen here) ---",
+        "        self.email_sender = ConsoleEmailSender()",
     ]
-    summary_prefix = ['            "database": False,']
-
     if include_auth:
-        base_imports = [
-            "from corewishlib.auth import JWTManager, PasswordHasher",
-            *base_imports,
-            "from __PACKAGE_NAME__.application.services.auth_service import AuthService",
-            "from __PACKAGE_NAME__.infrastructure.repositories.in_memory_refresh_token_session_repository import InMemoryRefreshTokenSessionRepository",
-            "from __PACKAGE_NAME__.infrastructure.repositories.in_memory_user_repository import InMemoryUserRepository",
-        ]
-        init_lines[2:2] = [
+        init_lines += [
+            "",
+            "        # --- Auth ---",
             "        self.jwt_manager = JWTManager(",
             "            secret_key=settings.AUTH_JWT_SECRET_KEY,",
             "            algorithm=settings.AUTH_JWT_ALGORITHM,",
@@ -903,15 +2475,140 @@ def _render_container_no_persistence(
             "            refresh_token_expire_days=settings.AUTH_REFRESH_TOKEN_EXPIRE_DAYS,",
             "        )",
             "        self.password_hasher = PasswordHasher()",
-            "        self.user_repository = InMemoryUserRepository()",
-            "        self.refresh_token_session_repository = InMemoryRefreshTokenSessionRepository()",
         ]
-        init_lines.insert(-1, "        self.auth_service = AuthService(user_repository=self.user_repository, refresh_token_session_repository=self.refresh_token_session_repository, jwt_manager=self.jwt_manager, password_hasher=self.password_hasher)")
-        summary_prefix.append('            "refresh_session_store": True,')
+        if include_persistence:
+            init_lines += [
+                "        self.user_repository = SQLAlchemyUserRepository(SessionLocal)",
+                "        self.refresh_token_session_repository = SQLAlchemyRefreshTokenSessionRepository(",
+                "            SessionLocal,",
+                "            redis_prefix=settings.REDIS_REFRESH_SESSION_PREFIX,",
+                "        )",
+            ]
+        else:
+            init_lines += [
+                "        self.user_repository = InMemoryUserRepository()",
+                "        self.refresh_token_session_repository = InMemoryRefreshTokenSessionRepository()",
+            ]
+        init_lines.append(
+            "        self.token_issuer = TokenIssuer(self.jwt_manager, self.refresh_token_session_repository)"
+        )
+    init_lines += [
+        "",
+        "        # --- Repositories ---",
+    ]
+    if include_persistence:
+        init_lines.append("        self.sample_item_repository = SQLAlchemySampleItemRepository(SessionLocal)")
+    else:
+        init_lines.append("        self.sample_item_repository = InMemorySampleItemRepository()")
+
+    # CQRS: the mediator maps each command/query type to its single handler.
+    init_lines += [
+        "",
+        "        # --- CQRS mediator: exactly one handler per command/query ---",
+        "        self.mediator = Mediator()",
+        "        self.mediator.register(CreateSampleItemCommand, CreateSampleItemHandler(self.sample_item_repository))",
+        "        self.mediator.register(UpdateSampleItemCommand, UpdateSampleItemHandler(self.sample_item_repository))",
+        "        self.mediator.register(DeleteSampleItemCommand, DeleteSampleItemHandler(self.sample_item_repository))",
+        "        self.mediator.register(GetSampleItemQuery, GetSampleItemHandler(self.sample_item_repository))",
+        "        self.mediator.register(ListSampleItemsQuery, ListSampleItemsHandler(self.sample_item_repository))",
+    ]
+    if include_auth:
+        init_lines += [
+            "        self.mediator.register(RegisterUserCommand, RegisterUserHandler(self.user_repository, self.password_hasher, self.email_sender))",
+            "        self.mediator.register(LoginCommand, LoginHandler(self.user_repository, self.password_hasher, self.token_issuer))",
+            "        self.mediator.register(RefreshTokensCommand, RefreshTokensHandler(self.user_repository, self.refresh_token_session_repository, self.jwt_manager, self.token_issuer))",
+            "        self.mediator.register(LogoutCommand, LogoutHandler(self.refresh_token_session_repository, self.jwt_manager))",
+            "        self.mediator.register(GetCurrentUserQuery, GetCurrentUserHandler(self.user_repository, self.jwt_manager))",
+        ]
+
+    integration_attrs = []
+    if include_redis:
+        integration_attrs.append("redis_client")
+    if include_rabbitmq:
+        integration_attrs.append("rabbitmq_publisher")
+    if include_minio:
+        integration_attrs.append("minio_service")
+    if include_vectordb:
+        integration_attrs.append("vector_db_service")
+    if include_consul:
+        integration_attrs.append("consul_service")
+    if integration_attrs:
+        init_lines += [
+            "",
+            "        # --- Optional integrations (created in startup()) ---",
+        ]
+        init_lines += [f"        self.{attr} = None" for attr in integration_attrs]
+
+    startup_lines = []
+    if include_redis:
+        startup_lines.append(
+            '        self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, lambda: create_redis_client(self.settings))'
+        )
+        if include_auth and include_persistence:
+            startup_lines += [
+                "        # Attach the Redis cache to the refresh-session repository once available.",
+                "        self.refresh_token_session_repository.set_redis_client(self.redis_client)",
+            ]
+    if include_rabbitmq:
+        startup_lines.append(
+            '        self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, lambda: create_rabbitmq_publisher(self.settings))'
+        )
+    if include_minio:
+        startup_lines.append(
+            '        self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, lambda: create_minio_service(self.settings))'
+        )
+    if include_vectordb:
+        startup_lines.append(
+            '        self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, lambda: create_vector_db_service(self.settings))'
+        )
+    if include_consul:
+        startup_lines.append(
+            '        self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, lambda: create_consul_service(self.settings))'
+        )
+
+    shutdown_lines = []
+    if include_vectordb:
+        shutdown_lines += [
+            "        if self.vector_db_service is not None:",
+            "            await self.vector_db_service.close()",
+        ]
+    if include_rabbitmq:
+        shutdown_lines += [
+            "        if self.rabbitmq_publisher is not None:",
+            "            self.rabbitmq_publisher.close()",
+        ]
+    if include_minio:
+        shutdown_lines += [
+            "        if self.minio_service is not None:",
+            "            self.minio_service.close()",
+        ]
+
+    summary_lines = [f'            "database": {include_persistence},']
+    if include_auth:
+        summary_lines.append('            "refresh_session_store": True,')
+    if include_redis:
+        summary_lines.append('            "redis": self.redis_client is not None,')
+    if include_rabbitmq:
+        summary_lines.append('            "rabbitmq": self.rabbitmq_publisher is not None,')
+    if include_minio:
+        summary_lines.append('            "minio": self.minio_service is not None,')
+    if include_vectordb:
+        summary_lines.append('            "vector_db": self.vector_db_service is not None,')
+    if include_consul:
+        summary_lines.append('            "consul": self.consul_service is not None,')
 
     lines = [
-        *base_imports,
-        *import_lines,
+        '"""Service container: builds repositories, handlers, and the CQRS mediator.',
+        "",
+        "Instantiated once in the FastAPI lifespan and exposed as",
+        "`app.state.container`. Every command/query handler is registered on the",
+        "mediator here — this is the single place where use cases get wired to",
+        "their dependencies. No DI framework required.",
+        '"""',
+        "",
+        *imports,
+        "",
+        *app_imports,
         "",
         "",
         "class ServiceContainer:",
@@ -919,18 +2616,21 @@ def _render_container_no_persistence(
         *init_lines,
         "",
         "    async def startup(self):",
+        '        """Initialise optional integrations. Failures are recorded, not fatal."""',
         *(startup_lines or ["        return None"]),
         "",
         "    async def shutdown(self):",
+        '        """Release integration resources in reverse order."""',
         *(shutdown_lines or ["        return None"]),
         "",
-        "    async def _track_async(self, component: str, enabled: bool, awaitable_factory):",
+        "    async def _track_async(self, component: str, enabled: bool, factory):",
+        '        """Run an async integration factory and record its health status."""',
         "        if not enabled:",
         "            return None",
         "        self.health_tracker.set_initializing(component)",
         "        try:",
-        "            result = await awaitable_factory()",
-        '            if result is None:',
+        "            result = await factory()",
+        "            if result is None:",
         '                self.health_tracker.set_unhealthy(component, "enabled but not configured")',
         "            else:",
         "                self.health_tracker.set_healthy(component)",
@@ -940,294 +2640,36 @@ def _render_container_no_persistence(
         "            return None",
         "",
         "    def integration_summary(self) -> dict:",
+        '        """Which optional integrations are currently connected."""',
         "        return {",
-        *(summary_prefix + summary_lines),
-        "        }",
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def _render_container_persistence_no_auth(
-    include_redis: bool,
-    include_rabbitmq: bool,
-    include_minio: bool,
-    include_vectordb: bool,
-    include_consul: bool,
-) -> str:
-    import_lines, startup_lines, shutdown_lines, _, summary_lines = _build_integration_sections(
-        include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul
-    )
-    lines = [
-        "from corewishlib.process import HealthTracker",
-        "",
-        "from __PACKAGE_NAME__.application.services.sample_item_service import SampleItemService",
-        "from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal",
-        "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_sample_item_repository import SQLAlchemySampleItemRepository",
-        *import_lines,
-        "",
-        "",
-        "class ServiceContainer:",
-        "    def __init__(self, settings):",
-        "        self.settings = settings",
-        "        self.health_tracker = HealthTracker()",
-        "        self.sample_item_repository = SQLAlchemySampleItemRepository(SessionLocal)",
-        "        self.sample_item_service = SampleItemService(self.sample_item_repository)",
-        "",
-        "    async def startup(self):",
-        *(startup_lines or ["        return None"]),
-        "",
-        "    async def shutdown(self):",
-        *(shutdown_lines or ["        return None"]),
-        "",
-        "    async def _track_async(self, component: str, enabled: bool, awaitable_factory):",
-        "        if not enabled:",
-        "            return None",
-        "        self.health_tracker.set_initializing(component)",
-        "        try:",
-        "            result = await awaitable_factory()",
-        '            if result is None:',
-        '                self.health_tracker.set_unhealthy(component, "enabled but not configured")',
-        "            else:",
-        "                self.health_tracker.set_healthy(component)",
-        "            return result",
-        "        except Exception as exc:",
-        "            self.health_tracker.set_unhealthy(component, str(exc))",
-        "            return None",
-        "",
-        "    def integration_summary(self) -> dict:",
-        "        return {",
-        '            "database": True,',
         *summary_lines,
         "        }",
     ]
     return "\n".join(lines) + "\n"
 
 
-def _render_container_full(
-    include_redis: bool,
-    include_rabbitmq: bool,
-    include_minio: bool,
-    include_vectordb: bool,
-    include_consul: bool,
-) -> str:
-    import_lines, startup_lines, shutdown_lines, _, summary_lines = _build_integration_sections(
-        include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul
-    )
-    if include_redis:
-        startup_lines.insert(1, "        self.refresh_token_session_repository.set_redis_client(self.redis_client)")
-    lines = [
-        "from corewishlib.auth import JWTManager, PasswordHasher",
-        "from corewishlib.process import HealthTracker",
-        "",
-        "from __PACKAGE_NAME__.application.services.auth_service import AuthService",
-        "from __PACKAGE_NAME__.application.services.sample_item_service import SampleItemService",
-        "from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal",
-        "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_refresh_token_session_repository import SQLAlchemyRefreshTokenSessionRepository",
-        "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_sample_item_repository import SQLAlchemySampleItemRepository",
-        "from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository",
-        *import_lines,
-        "",
-        "",
-        "class ServiceContainer:",
-        "    def __init__(self, settings):",
-        "        self.settings = settings",
-        "        self.health_tracker = HealthTracker()",
-        "        self.jwt_manager = JWTManager(",
-        "            secret_key=settings.AUTH_JWT_SECRET_KEY,",
-        "            algorithm=settings.AUTH_JWT_ALGORITHM,",
-        "            issuer=settings.AUTH_JWT_ISSUER,",
-        "            audience=settings.AUTH_JWT_AUDIENCE,",
-        "            access_token_expire_minutes=settings.AUTH_ACCESS_TOKEN_EXPIRE_MINUTES,",
-        "            refresh_token_expire_days=settings.AUTH_REFRESH_TOKEN_EXPIRE_DAYS,",
-        "        )",
-        "        self.password_hasher = PasswordHasher()",
-        "        self.user_repository = SQLAlchemyUserRepository(SessionLocal)",
-        "        self.refresh_token_session_repository = SQLAlchemyRefreshTokenSessionRepository(",
-        "            SessionLocal,",
-        "            redis_client=None,",
-        "            redis_prefix=settings.REDIS_REFRESH_SESSION_PREFIX,",
-        "        )",
-        "        self.sample_item_repository = SQLAlchemySampleItemRepository(SessionLocal)",
-        "        self.auth_service = AuthService(",
-        "            user_repository=self.user_repository,",
-        "            refresh_token_session_repository=self.refresh_token_session_repository,",
-        "            jwt_manager=self.jwt_manager,",
-        "            password_hasher=self.password_hasher,",
-        "        )",
-        "        self.sample_item_service = SampleItemService(self.sample_item_repository)",
-        "",
-        "    async def startup(self):",
-        *(startup_lines or ["        return None"]),
-        "",
-        "    async def shutdown(self):",
-        *(shutdown_lines or ["        return None"]),
-        "",
-        "    async def _track_async(self, component: str, enabled: bool, awaitable_factory):",
-        "        if not enabled:",
-        "            return None",
-        "        self.health_tracker.set_initializing(component)",
-        "        try:",
-        "            result = await awaitable_factory()",
-        '            if result is None:',
-        '                self.health_tracker.set_unhealthy(component, "enabled but not configured")',
-        "            else:",
-        "                self.health_tracker.set_healthy(component)",
-        "            return result",
-        "        except Exception as exc:",
-        "            self.health_tracker.set_unhealthy(component, str(exc))",
-        "            return None",
-        "",
-        "    def integration_summary(self) -> dict:",
-        "        return {",
-        '            "database": True,',
-        '            "refresh_session_store": True,',
-        *summary_lines,
-        "        }",
-    ]
-    return "\n".join(lines) + "\n"
+# ---------------------------------------------------------------------------
+# Infrastructure layer — logging, seeding, integrations
+# ---------------------------------------------------------------------------
 
-
-def _render_dockerfile(include_persistence: bool) -> str:
-    copy_lines = [
-        "COPY pyproject.toml README.md ./",
-        "COPY src ./src",
-    ]
-    if include_persistence:
-        copy_lines.extend([
-            "COPY alembic.ini ./",
-            "COPY alembic ./alembic",
-            "COPY scripts ./scripts",
-        ])
-    copy_lines.append("COPY main.py ./")
-    copy_block = "\n".join(copy_lines)
-    return dedent(f"""\
-        FROM python:3.11-slim
-
-        WORKDIR /app
-
-        {copy_block}
-
-        RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -e .
-
-        EXPOSE 8000
-
-        CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
-    """)
-
-
-def _render_app_py(include_tracing: bool = True) -> str:
-    tracing_import = (
-        "\nfrom corewishlib.tracing import TracingConfig, TracingMiddleware, setup_tracing"
-        if include_tracing else ""
-    )
-    tracing_lifespan = (
-        "\n    if settings.ENABLE_TRACING:\n"
-        "        setup_tracing(TracingConfig(\n"
-        "            service_name=settings.APP_NAME,\n"
-        "            service_version=settings.APP_VERSION,\n"
-        "            otlp_endpoint=settings.OTLP_ENDPOINT,\n"
-        "        ))"
-        if include_tracing else ""
-    )
-    tracing_middleware = (
-        "\n                tracing=settings.ENABLE_TRACING,"
-        if include_tracing else ""
-    )
-    tracing_middleware_class = (
-        "\n                tracing_middleware_class=TracingMiddleware,"
-        if include_tracing else ""
-    )
-    return dedent(f"""\
-        from contextlib import asynccontextmanager
-
-        from fastapi import FastAPI
-        {tracing_import}
-        from corewishlib.middlewares import MiddlewareStack
-        from corewishlib.routing import register_routes, register_websockets
-
-        from __PACKAGE_NAME__.infrastructure.bootstrap.container import ServiceContainer
-        from __PACKAGE_NAME__.infrastructure.config.settings import settings
-        from __PACKAGE_NAME__.infrastructure.logging.setup import cleanup_logging, configure_logging
-
-
-        @asynccontextmanager
-        async def lifespan(app: FastAPI):{tracing_lifespan}
-            configure_logging(settings)
-            container = ServiceContainer(settings)
-            await container.startup()
-            app.state.container = container
-            yield
-            await container.shutdown()
-            cleanup_logging()
-
-
-        def create_app() -> FastAPI:
-            app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION, lifespan=lifespan)
-            MiddlewareStack.apply(
-                app,
-                health=True,
-                health_path="/health",
-                service_name=settings.APP_NAME,
-                service_version=settings.APP_VERSION,
-                logging=True,
-                log_excluded_paths=["/health"],
-                exception_handler=True,
-                debug=settings.DEBUG,
-                cors=True,
-                cors_origins=settings.cors_origins,
-                cors_allow_credentials=True,
-                auth=False,
-                rate_limit=True,
-                rate_limit_rpm=settings.RATE_LIMIT_RPM,
-                compression=True,
-                compression_min_size=512,
-            )
-            register_routes(app, "__PACKAGE_NAME__.api.routes", prefix=settings.API_PREFIX)
-            register_websockets(app, "__PACKAGE_NAME__.api.websockets")
-            return app
-    """)
-
-
-def _apply_feature_flags(
-    templates: Dict[str, str],
-    include_persistence: bool,
-    include_auth: bool,
-    include_docker: bool,
-    include_redis: bool,
-    include_rabbitmq: bool,
-    include_minio: bool,
-    include_vectordb: bool,
-    include_consul: bool,
-    include_opensearch: bool,
-    include_tracing: bool = True,
-) -> None:
-    templates[".env.example"] = _render_env_example(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch,
-        include_tracing=include_tracing,
-    )
-    templates["pyproject.toml"] = _render_pyproject(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch,
-        include_tracing=include_tracing,
-    )
-    templates["README.md"] = _render_generator_readme(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch
-    )
-    templates["src/__PACKAGE_NAME__/infrastructure/config/settings.py"] = _render_settings_template(
-        include_persistence, include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul, include_opensearch,
-        include_tracing=include_tracing,
-    )
-    templates["src/__PACKAGE_NAME__/api/app.py"] = _render_app_py(include_tracing=include_tracing)
-    templates["src/__PACKAGE_NAME__/api/routes/sample_items.py"] = _render_sample_items_route(include_auth)
-    templates["src/__PACKAGE_NAME__/api/routes/system.py"] = _render_system_route(include_auth)
+def _render_logging_setup(include_opensearch: bool) -> str:
+    """Loguru file logging, optionally shipping records to OpenSearch."""
     if include_opensearch:
-        templates["src/__PACKAGE_NAME__/infrastructure/logging/setup.py"] = dedent("""\
+        return dedent('''\
+            """Logging bootstrap: rotating file logs plus optional OpenSearch shipping."""
+
             from loguru import logger
 
             from corewishlib.logging import OpenSearchConfig, cleanup_opensearch_logging, setup_logging, setup_opensearch_logging
 
 
             def configure_logging(settings) -> None:
-                setup_logging(service_name=settings.APP_NAME.lower().replace(" ", "-"), log_dir=settings.LOG_DIR, level=settings.LOG_LEVEL)
+                """Called once at startup, before anything else logs."""
+                setup_logging(
+                    service_name=settings.APP_NAME.lower().replace(" ", "-"),
+                    log_dir=settings.LOG_DIR,
+                    level=settings.LOG_LEVEL,
+                )
                 if settings.ENABLE_OPENSEARCH:
                     setup_opensearch_logging(
                         OpenSearchConfig(
@@ -1243,1375 +2685,48 @@ def _apply_feature_flags(
 
 
             def cleanup_logging() -> None:
+                """Flush pending OpenSearch batches during shutdown."""
                 cleanup_opensearch_logging()
-        """)
-    else:
-        templates["src/__PACKAGE_NAME__/infrastructure/logging/setup.py"] = dedent("""\
-            from loguru import logger
+        ''')
+    return dedent('''\
+        """Logging bootstrap: rotating file logs via corewishlib/loguru."""
 
-            from corewishlib.logging import setup_logging
+        from loguru import logger
 
+        from corewishlib.logging import setup_logging
 
-            def configure_logging(settings) -> None:
-                setup_logging(service_name=settings.APP_NAME.lower().replace(" ", "-"), log_dir=settings.LOG_DIR, level=settings.LOG_LEVEL)
-                logger.info("Application logging configured")
 
-
-            def cleanup_logging() -> None:
-                return None
-        """)
-
-    if not include_auth:
-        for path in [
-            "src/__PACKAGE_NAME__/api/dependencies/auth.py",
-            "src/__PACKAGE_NAME__/api/dependencies/authorization.py",
-            "src/__PACKAGE_NAME__/api/routes/auth.py",
-            "src/__PACKAGE_NAME__/application/dto/auth_dto.py",
-            "src/__PACKAGE_NAME__/application/services/auth_service.py",
-            "src/__PACKAGE_NAME__/domain/entities/user.py",
-            "src/__PACKAGE_NAME__/domain/entities/refresh_token_session.py",
-            "src/__PACKAGE_NAME__/domain/repositories/user_repository.py",
-            "src/__PACKAGE_NAME__/domain/repositories/refresh_token_session_repository.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/models/user_model.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/models/refresh_token_session_model.py",
-            "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_user_repository.py",
-            "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_refresh_token_session_repository.py",
-        ]:
-            templates.pop(path, None)
-
-    if not include_persistence:
-        for path in [
-            "scripts/manage_db.py",
-            "alembic.ini",
-            "alembic/script.py.mako",
-            "alembic/env.py",
-            "alembic/versions/README.md",
-            "alembic/versions/0001_initial_schema.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/base.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/session.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/models/__init__.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/models/sample_item_model.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/models/user_model.py",
-            "src/__PACKAGE_NAME__/infrastructure/database/models/refresh_token_session_model.py",
-            "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_sample_item_repository.py",
-            "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_user_repository.py",
-            "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_refresh_token_session_repository.py",
-            "src/__PACKAGE_NAME__/infrastructure/seeding/seeders.py",
-        ]:
-            templates.pop(path, None)
-        templates["src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_sample_item_repository.py"] = _render_in_memory_sample_item_repository()
-        if include_auth:
-            templates["src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_user_repository.py"] = _render_in_memory_user_repository()
-            templates["src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_refresh_token_session_repository.py"] = _render_in_memory_refresh_token_session_repository()
-        templates["src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py"] = _render_container_no_persistence(
-            include_auth, include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul
-        )
-        if include_docker:
-            templates["Dockerfile"] = _render_dockerfile(False)
-
-    elif not include_auth:
-        templates["src/__PACKAGE_NAME__/infrastructure/database/models/__init__.py"] = dedent("""\
-            from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
-
-            __all__ = ["SampleItemModel"]
-        """)
-        templates["alembic/env.py"] = _render_alembic_env_sample_only()
-        templates["alembic/versions/0001_initial_schema.py"] = _render_sample_only_migration()
-        templates["src/__PACKAGE_NAME__/infrastructure/seeding/seeders.py"] = _render_sample_only_seeders()
-        templates["src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py"] = _render_container_persistence_no_auth(
-            include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul
-        )
-    else:
-        templates["src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py"] = _render_container_full(
-            include_redis, include_rabbitmq, include_minio, include_vectordb, include_consul
-        )
-
-    integration_files = {
-        "src/__PACKAGE_NAME__/infrastructure/integrations/redis_client.py": include_redis,
-        "src/__PACKAGE_NAME__/infrastructure/integrations/rabbitmq_client.py": include_rabbitmq,
-        "src/__PACKAGE_NAME__/infrastructure/integrations/minio_client.py": include_minio,
-        "src/__PACKAGE_NAME__/infrastructure/integrations/vectordb_client.py": include_vectordb,
-        "src/__PACKAGE_NAME__/infrastructure/integrations/consul_client.py": include_consul,
-    }
-    for path, enabled in integration_files.items():
-        if not enabled:
-            templates.pop(path, None)
-
-
-def get_templates(
-    include_docker: bool = False,
-    include_devcontainer: bool = False,
-    include_persistence: bool = True,
-    include_auth: bool = True,
-    include_redis: bool = True,
-    include_rabbitmq: bool = True,
-    include_minio: bool = True,
-    include_vectordb: bool = True,
-    include_consul: bool = True,
-    include_opensearch: bool = True,
-    include_tracing: bool = True,
-) -> Dict[str, str]:
-    templates: Dict[str, str] = {}
-
-    templates.update({
-        ".gitignore": dedent("""\
-            .venv/
-            __pycache__/
-            *.pyc
-            .pytest_cache/
-            .mypy_cache/
-            .ruff_cache/
-            .env
-            dist/
-            build/
-            logs/
-            downloads/
-            *.db
-            *.sqlite3
-            alembic/versions/*.pyc
-        """),
-        ".env.example": dedent("""\
-            APP_NAME=__SERVICE_NAME__
-            APP_VERSION=0.1.0
-            DEBUG=true
-            HOST=0.0.0.0
-            PORT=8000
-            API_PREFIX=/api/v1
-            LOG_LEVEL=INFO
-            LOG_DIR=logs
-            CORS_ORIGINS=*
-            RATE_LIMIT_RPM=120
-
-            DATABASE_URL=sqlite:///./__PACKAGE_NAME__.db
-
-            AUTH_JWT_SECRET_KEY=change-this-in-development
-            AUTH_JWT_ALGORITHM=HS256
-            AUTH_ACCESS_TOKEN_EXPIRE_MINUTES=30
-            AUTH_REFRESH_TOKEN_EXPIRE_DAYS=7
-            AUTH_JWT_ISSUER=__PACKAGE_NAME__
-            AUTH_JWT_AUDIENCE=__PACKAGE_NAME__-clients
-            DEFAULT_ADMIN_EMAIL=admin@example.com
-            DEFAULT_ADMIN_PASSWORD=ChangeMe123!
-            REDIS_REFRESH_SESSION_PREFIX=refresh_session:
-
-            ENABLE_OPENSEARCH=false
-            OPENSEARCH_URL=https://localhost:9200
-            OPENSEARCH_USERNAME=admin
-            OPENSEARCH_PASSWORD=admin
-            OPENSEARCH_INDEX_PREFIX=__PACKAGE_NAME__-logs
-            OPENSEARCH_APPLICATION_NAME=__PACKAGE_NAME__
-            OPENSEARCH_VERIFY_SSL=false
-
-            ENABLE_REDIS=false
-            REDIS_SENTINEL_CONNECTION=127.0.0.1:26379,serviceName=mymaster
-
-            ENABLE_RABBITMQ=false
-            RABBITMQ_HOST=localhost
-            RABBITMQ_PORT=5672
-            RABBITMQ_USERNAME=guest
-            RABBITMQ_PASSWORD=guest
-            RABBITMQ_VHOST=/
-
-            ENABLE_MINIO=false
-            MINIO_HOST=localhost
-            MINIO_PORT=9000
-            MINIO_ACCESS_KEY=minioadmin
-            MINIO_SECRET_KEY=minioadmin
-            MINIO_BUCKET_NAME=uploads
-            MINIO_SECURE=false
-
-            ENABLE_VECTOR_DB=false
-            VECTOR_DB_BACKEND=milvus
-            VECTOR_DB_COLLECTION_NAME=sample_items
-            VECTOR_DB_DIMENSION=4
-            MILVUS_HOST=localhost
-            MILVUS_PORT=19530
-            MILVUS_USER=
-            MILVUS_PASSWORD=
-            WEAVIATE_HTTP_HOST=localhost
-            WEAVIATE_HTTP_PORT=8080
-            WEAVIATE_HTTP_SECURE=false
-            WEAVIATE_GRPC_HOST=localhost
-            WEAVIATE_GRPC_PORT=50051
-            WEAVIATE_GRPC_SECURE=false
-            WEAVIATE_API_KEY=
-
-            ENABLE_CONSUL=false
-            CONSUL_HOST=localhost
-            CONSUL_PORT=8500
-            CONSUL_TOKEN=
-        """),
-        "README.md": dedent("""\
-            # __SERVICE_NAME__
-
-            This project was generated with `corewishlib-api` and is designed as a development-ready onion architecture backend.
-
-            ## Layers
-
-            - `domain`: entities and repository contracts
-            - `application`: DTOs and use-case services
-            - `infrastructure`: SQLAlchemy models, repositories, migrations, seeders, logging, and integrations
-            - `api`: FastAPI app, routes, dependencies, and websocket registration
-
-            ## Included
-
-            - JWT auth with register, login, refresh, logout, and current-user endpoints
-            - sample `User` and `SampleItem` entities
-            - SQLAlchemy repositories
-            - Alembic migration setup
-            - database seeding command
-            - `corewishlib` middleware stack
-            - optional Redis, RabbitMQ, MinIO, vector DB, Consul, and OpenSearch bootstrap
-
-            ## Quick Start
-
-            ```bash
-            python -m venv .venv
-            .venv\\Scripts\\activate
-            pip install -e .
-            copy .env.example .env
-            python scripts/manage_db.py upgrade
-            python scripts/manage_db.py seed
-            uvicorn main:app --reload
-            ```
-        """),
-        "pyproject.toml": dedent("""\
-            [build-system]
-            requires = ["setuptools>=61.0", "wheel"]
-            build-backend = "setuptools.build_meta"
-
-            [project]
-            name = "__PROJECT_NAME__"
-            version = "0.1.0"
-            description = "Generated FastAPI microservice template powered by corewishlib"
-            readme = "README.md"
-            requires-python = ">=3.10"
-            dependencies = [
-                "fastapi",
-                "uvicorn[standard]",
-                "pydantic>=2.0",
-                "pydantic-settings>=2.0",
-                "sqlalchemy>=2.0",
-                "alembic>=1.13.0",
-                "loguru",
-                "email-validator",
-                "corewishlib[all]>=1.0.1",
-            ]
-
-            [tool.setuptools.packages.find]
-            where = ["src"]
-
-            [tool.setuptools.package-dir]
-            "" = "src"
-        """),
-        "main.py": dedent("""\
-            from pathlib import Path
-            import sys
-
-
-            project_root = Path(__file__).parent
-            src_path = project_root / "src"
-            if str(src_path) not in sys.path:
-                sys.path.insert(0, str(src_path))
-
-            from __PACKAGE_NAME__.api.app import create_app
-            from __PACKAGE_NAME__.infrastructure.config.settings import settings
-
-
-            app = create_app()
-
-
-            if __name__ == "__main__":
-                import uvicorn
-
-                uvicorn.run(
-                    "main:app",
-                    host=settings.HOST,
-                    port=settings.PORT,
-                    reload=settings.DEBUG,
-                    log_level=settings.LOG_LEVEL.lower(),
-                )
-        """),
-        "alembic.ini": dedent("""\
-            [alembic]
-            script_location = alembic
-            sqlalchemy.url = sqlite:///./__PACKAGE_NAME__.db
-
-            [loggers]
-            keys = root,sqlalchemy,alembic
-
-            [handlers]
-            keys = console
-
-            [formatters]
-            keys = generic
-
-            [logger_root]
-            level = WARN
-            handlers = console
-
-            [logger_sqlalchemy]
-            level = WARN
-            handlers =
-            qualname = sqlalchemy.engine
-
-            [logger_alembic]
-            level = INFO
-            handlers = console
-            qualname = alembic
-
-            [handler_console]
-            class = StreamHandler
-            args = (sys.stderr,)
-            level = NOTSET
-            formatter = generic
-
-            [formatter_generic]
-            format = %(levelname)-5.5s [%(name)s] %(message)s
-        """),
-        "alembic/script.py.mako": dedent("""\
-            \"\"\"${message}
-
-            Revision ID: ${up_revision}
-            Revises: ${down_revision | comma,n}
-            Create Date: ${create_date}
-            \"\"\"
-            from alembic import op
-            import sqlalchemy as sa
-            ${imports if imports else ""}
-
-
-            revision = ${repr(up_revision)}
-            down_revision = ${repr(down_revision)}
-            branch_labels = ${repr(branch_labels)}
-            depends_on = ${repr(depends_on)}
-
-
-            def upgrade() -> None:
-                ${upgrades if upgrades else "pass"}
-
-
-            def downgrade() -> None:
-                ${downgrades if downgrades else "pass"}
-        """),
-        "alembic/versions/README.md": "Place Alembic migration files in this directory.\n",
-        "alembic/versions/0001_initial_schema.py": dedent("""\
-            \"\"\"initial schema
-
-            Revision ID: 0001_initial_schema
-            Revises:
-            Create Date: 2026-01-01 00:00:00
-            \"\"\"
-            from alembic import op
-            import sqlalchemy as sa
-
-
-            revision = "0001_initial_schema"
-            down_revision = None
-            branch_labels = None
-            depends_on = None
-
-
-            def upgrade() -> None:
-                op.create_table(
-                    "users",
-                    sa.Column("id", sa.String(length=36), nullable=False),
-                    sa.Column("email", sa.String(length=255), nullable=False),
-                    sa.Column("full_name", sa.String(length=120), nullable=False),
-                    sa.Column("password_hash", sa.String(length=512), nullable=False),
-                    sa.Column("roles", sa.JSON(), nullable=False),
-                    sa.Column("is_active", sa.Boolean(), nullable=False),
-                    sa.Column("created_at", sa.DateTime(), nullable=False),
-                    sa.Column("last_login_at", sa.DateTime(), nullable=True),
-                    sa.PrimaryKeyConstraint("id"),
-                )
-                op.create_index("ix_users_email", "users", ["email"], unique=True)
-
-                op.create_table(
-                    "sample_items",
-                    sa.Column("id", sa.String(length=36), nullable=False),
-                    sa.Column("name", sa.String(length=120), nullable=False),
-                    sa.Column("description", sa.String(length=500), nullable=False),
-                    sa.Column("tags", sa.JSON(), nullable=False),
-                    sa.Column("created_at", sa.DateTime(), nullable=False),
-                    sa.PrimaryKeyConstraint("id"),
-                )
-
-
-            def downgrade() -> None:
-                op.drop_table("sample_items")
-                op.drop_index("ix_users_email", table_name="users")
-                op.drop_table("users")
-        """),
-    })
-
-    templates.update({
-        "scripts/manage_db.py": dedent("""\
-            from pathlib import Path
-            import argparse
-            import sys
-
-
-            project_root = Path(__file__).resolve().parent.parent
-            src_path = project_root / "src"
-            if str(src_path) not in sys.path:
-                sys.path.insert(0, str(src_path))
-
-            from corewishlib.database import (
-                MigrationConfig,
-                SeederRegistry,
-                create_migration,
-                downgrade_database,
-                upgrade_database,
+        def configure_logging(settings) -> None:
+            """Called once at startup, before anything else logs."""
+            setup_logging(
+                service_name=settings.APP_NAME.lower().replace(" ", "-"),
+                log_dir=settings.LOG_DIR,
+                level=settings.LOG_LEVEL,
             )
+            logger.info("Application logging configured")
 
-            from __PACKAGE_NAME__.infrastructure.config.settings import settings
-            from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal
-            from __PACKAGE_NAME__.infrastructure.seeding.seeders import register_seeders
 
+        def cleanup_logging() -> None:
+            """Nothing to clean up for file logging."""
+            return None
+    ''')
 
-            def build_parser() -> argparse.ArgumentParser:
-                parser = argparse.ArgumentParser(description="Manage database migrations and seeders.")
-                subparsers = parser.add_subparsers(dest="command", required=True)
-                upgrade_parser = subparsers.add_parser("upgrade")
-                upgrade_parser.add_argument("--revision", default="head")
-                downgrade_parser = subparsers.add_parser("downgrade")
-                downgrade_parser.add_argument("--revision", default="-1")
-                revision_parser = subparsers.add_parser("revision")
-                revision_parser.add_argument("message")
-                seed_parser = subparsers.add_parser("seed")
-                seed_parser.add_argument("--name", action="append", dest="names")
-                return parser
 
+def _render_seeders(include_auth: bool) -> str:
+    """Idempotent seeders for local development data."""
+    header = dedent('''\
+        """Database seeders for local development.
 
-            def main(argv=None) -> int:
-                parser = build_parser()
-                args = parser.parse_args(argv)
-                migration_config = MigrationConfig(
-                    config_path=str(project_root / "alembic.ini"),
-                    script_location=str(project_root / "alembic"),
-                    db_url=settings.DATABASE_URL,
-                )
+        Each seeder is idempotent — running `manage_db.py seed` twice is safe.
+        Register new seeders in register_seeders().
+        """
 
-                if args.command == "upgrade":
-                    upgrade_database(migration_config, revision=args.revision)
-                    print("Database upgraded")
-                    return 0
-                if args.command == "downgrade":
-                    downgrade_database(migration_config, revision=args.revision)
-                    print("Database downgraded")
-                    return 0
-                if args.command == "revision":
-                    create_migration(migration_config, message=args.message, autogenerate=True)
-                    print("Migration created")
-                    return 0
-                if args.command == "seed":
-                    registry = SeederRegistry()
-                    register_seeders(registry)
-                    with SessionLocal() as session:
-                        registry.run(session, names=args.names, settings=settings)
-                        session.commit()
-                    print("Seeders completed")
-                    return 0
+        from uuid import uuid4
 
-                parser.error(f"Unsupported command: {args.command}")
-                return 1
-
-
-            if __name__ == "__main__":
-                raise SystemExit(main())
-        """),
-        "src/__PACKAGE_NAME__/__init__.py": "\"\"\"__SERVICE_NAME__ package.\"\"\"\n",
-        "src/__PACKAGE_NAME__/api/__init__.py": "\"\"\"API layer.\"\"\"\n",
-        "src/__PACKAGE_NAME__/application/__init__.py": "\"\"\"Application layer.\"\"\"\n",
-        "src/__PACKAGE_NAME__/domain/__init__.py": "\"\"\"Domain layer.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/__init__.py": "\"\"\"Infrastructure layer.\"\"\"\n",
-        "src/__PACKAGE_NAME__/api/routes/__init__.py": "\"\"\"HTTP route modules.\"\"\"\n",
-        "src/__PACKAGE_NAME__/api/websockets/__init__.py": "\"\"\"Websocket registration modules.\"\"\"\n",
-        "src/__PACKAGE_NAME__/api/dependencies/__init__.py": "\"\"\"API dependencies.\"\"\"\n",
-        "src/__PACKAGE_NAME__/application/dto/__init__.py": "\"\"\"Application DTOs.\"\"\"\n",
-        "src/__PACKAGE_NAME__/application/services/__init__.py": "\"\"\"Application services.\"\"\"\n",
-        "src/__PACKAGE_NAME__/domain/entities/__init__.py": "\"\"\"Domain entities.\"\"\"\n",
-        "src/__PACKAGE_NAME__/domain/repositories/__init__.py": "\"\"\"Repository contracts.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/bootstrap/__init__.py": "\"\"\"Bootstrap code.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/config/__init__.py": "\"\"\"Configuration helpers.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/database/__init__.py": "\"\"\"Database infrastructure.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/logging/__init__.py": "\"\"\"Logging setup.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/repositories/__init__.py": "\"\"\"Repository implementations.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/seeding/__init__.py": "\"\"\"Database seeders.\"\"\"\n",
-        "src/__PACKAGE_NAME__/infrastructure/integrations/__init__.py": "\"\"\"External service integrations.\"\"\"\n",
-    })
-
-    templates.update({
-        "src/__PACKAGE_NAME__/api/app.py": dedent("""\
-            from contextlib import asynccontextmanager
-
-            from fastapi import FastAPI
-
-            from corewishlib.middlewares import MiddlewareStack
-            from corewishlib.routing import register_routes, register_websockets
-
-            from __PACKAGE_NAME__.infrastructure.bootstrap.container import ServiceContainer
-            from __PACKAGE_NAME__.infrastructure.config.settings import settings
-            from __PACKAGE_NAME__.infrastructure.logging.setup import cleanup_logging, configure_logging
-
-
-            @asynccontextmanager
-            async def lifespan(app: FastAPI):
-                configure_logging(settings)
-                container = ServiceContainer(settings)
-                await container.startup()
-                app.state.container = container
-                yield
-                await container.shutdown()
-                cleanup_logging()
-
-
-            def create_app() -> FastAPI:
-                app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION, lifespan=lifespan)
-                MiddlewareStack.apply(
-                    app,
-                    health=True,
-                    health_path="/health",
-                    service_name=settings.APP_NAME,
-                    service_version=settings.APP_VERSION,
-                    logging=True,
-                    log_excluded_paths=["/health"],
-                    exception_handler=True,
-                    debug=settings.DEBUG,
-                    cors=True,
-                    cors_origins=settings.cors_origins,
-                    cors_allow_credentials=True,
-                    auth=False,
-                    rate_limit=True,
-                    rate_limit_rpm=settings.RATE_LIMIT_RPM,
-                    compression=True,
-                    compression_min_size=512,
-                )
-                register_routes(app, "__PACKAGE_NAME__.api.routes", prefix=settings.API_PREFIX)
-                register_websockets(app, "__PACKAGE_NAME__.api.websockets")
-                return app
-        """),
-        "src/__PACKAGE_NAME__/api/dependencies/auth.py": dedent("""\
-            from fastapi import Depends, HTTPException, Request, status
-            from fastapi.security import OAuth2PasswordBearer
-
-
-            oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
-
-
-            async def get_current_user(request: Request, token: str = Depends(oauth2_scheme)):
-                user = await request.app.state.container.auth_service.get_current_user(token)
-                if user is None:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Invalid or expired access token",
-                    )
-                return user
-        """),
-        "src/__PACKAGE_NAME__/api/routes/auth.py": dedent("""\
-            from fastapi import APIRouter, Depends, HTTPException, Request, status
-
-            from corewishlib.responses import success_response
-
-            from __PACKAGE_NAME__.api.dependencies.auth import get_current_user, oauth2_scheme
-            from __PACKAGE_NAME__.application.dto.auth_dto import LoginRequestDTO, RefreshTokenDTO, RegisterUserDTO
-
-
-            router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-            @router.post("/register")
-            async def register_user(payload: RegisterUserDTO, request: Request):
-                try:
-                    user = await request.app.state.container.auth_service.register_user(payload)
-                except ValueError as exc:
-                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-                return success_response(message="User registered successfully", data=user.model_dump())
-
-
-            @router.post("/login")
-            async def login(payload: LoginRequestDTO, request: Request):
-                result = await request.app.state.container.auth_service.login(payload)
-                if result is None:
-                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-                return success_response(message="Login successful", data=result.model_dump())
-
-
-            @router.post("/refresh")
-            async def refresh(payload: RefreshTokenDTO, request: Request):
-                result = await request.app.state.container.auth_service.refresh_tokens(payload.refresh_token)
-                if result is None:
-                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
-                return success_response(message="Token refreshed successfully", data=result.model_dump())
-
-
-            @router.post("/logout")
-            async def logout(request: Request, token: str = Depends(oauth2_scheme)):
-                await request.app.state.container.auth_service.logout(token)
-                return success_response(message="Logout successful", data={"logged_out": True})
-
-
-            @router.get("/me")
-            async def me(current_user=Depends(get_current_user)):
-                return success_response(message="Current user retrieved successfully", data=current_user.model_dump())
-        """),
-        "src/__PACKAGE_NAME__/api/routes/sample_items.py": dedent("""\
-            from fastapi import APIRouter, HTTPException, Request
-
-            from corewishlib.responses import success_response
-
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
-            from __PACKAGE_NAME__.application.dto.sample_item_dto import CreateSampleItemDTO
-
-
-            router = APIRouter(prefix="/sample-items", tags=["sample-items"])
-
-
-            @router.get("", dependencies=[authorized()])
-            async def list_sample_items(request: Request):
-                items = await request.app.state.container.sample_item_service.list_items()
-                return success_response(
-                    message="Sample items retrieved successfully",
-                    data={"items": [item.model_dump() for item in items]},
-                )
-
-
-            @router.get("/{item_id}", dependencies=[authorized()])
-            async def get_sample_item(item_id: str, request: Request):
-                item = await request.app.state.container.sample_item_service.get_item(item_id)
-                if item is None:
-                    raise HTTPException(status_code=404, detail="Sample item not found")
-                return success_response(message="Sample item retrieved successfully", data=item.model_dump())
-
-
-            @router.post("", dependencies=[authorized("admin", "editor")])
-            async def create_sample_item(payload: CreateSampleItemDTO, request: Request):
-                item = await request.app.state.container.sample_item_service.create_item(payload)
-                return success_response(message="Sample item created successfully", data=item.model_dump())
-        """),
-        "src/__PACKAGE_NAME__/api/routes/system.py": dedent("""\
-            from fastapi import APIRouter, Request
-
-            from corewishlib.responses import success_response
-
-
-            router = APIRouter(prefix="/system", tags=["system"])
-
-
-            @router.get("/info")
-            async def get_system_info(request: Request):
-                container = request.app.state.container
-                return success_response(
-                    message="System information retrieved successfully",
-                    data={
-                        "service": container.settings.APP_NAME,
-                        "version": container.settings.APP_VERSION,
-                        "debug": container.settings.DEBUG,
-                        "integrations": container.integration_summary(),
-                        "health": container.health_tracker.summary(),
-                    },
-                )
-        """),
-        "src/__PACKAGE_NAME__/api/websockets/notifications.py": dedent("""\
-            from fastapi import FastAPI, WebSocket
-
-
-            def register(app: FastAPI):
-                @app.websocket("/ws/notifications")
-                async def notifications_socket(websocket: WebSocket):
-                    await websocket.accept()
-                    await websocket.send_json({"message": "Websocket connected", "service": "__SERVICE_NAME__"})
-                    await websocket.close()
-        """),
-    })
-
-    templates.update({
-        "src/__PACKAGE_NAME__/application/dto/auth_dto.py": dedent("""\
-            from datetime import datetime
-
-            from pydantic import BaseModel, EmailStr, Field
-
-
-            class RegisterUserDTO(BaseModel):
-                email: EmailStr
-                password: str = Field(..., min_length=8)
-                full_name: str = Field(..., min_length=1, max_length=120)
-
-
-            class LoginRequestDTO(BaseModel):
-                email: EmailStr
-                password: str
-
-
-            class RefreshTokenDTO(BaseModel):
-                refresh_token: str
-
-
-            class AuthUserDTO(BaseModel):
-                id: str
-                email: EmailStr
-                full_name: str
-                roles: list[str]
-                is_active: bool
-                created_at: datetime
-                last_login_at: datetime | None = None
-
-
-            class AuthTokenResponseDTO(BaseModel):
-                access_token: str
-                refresh_token: str
-                token_type: str
-                expires_in: int
-                refresh_expires_in: int
-                user: AuthUserDTO
-        """),
-        "src/__PACKAGE_NAME__/application/dto/sample_item_dto.py": dedent("""\
-            from datetime import datetime
-
-            from pydantic import BaseModel, Field
-
-
-            class CreateSampleItemDTO(BaseModel):
-                name: str = Field(..., min_length=1, max_length=120)
-                description: str = Field(default="", max_length=500)
-                tags: list[str] = Field(default_factory=list)
-
-
-            class SampleItemDTO(BaseModel):
-                id: str
-                name: str
-                description: str
-                tags: list[str]
-                created_at: datetime
-        """),
-        "src/__PACKAGE_NAME__/domain/entities/user.py": dedent("""\
-            from dataclasses import dataclass, field
-            from datetime import datetime
-
-
-            @dataclass(slots=True)
-            class User:
-                id: str
-                email: str
-                full_name: str
-                password_hash: str
-                roles: list[str] = field(default_factory=lambda: ["user"])
-                is_active: bool = True
-                created_at: datetime = field(default_factory=datetime.utcnow)
-                last_login_at: datetime | None = None
-        """),
-        "src/__PACKAGE_NAME__/domain/entities/sample_item.py": dedent("""\
-            from dataclasses import dataclass, field
-            from datetime import datetime
-
-
-            @dataclass(slots=True)
-            class SampleItem:
-                id: str
-                name: str
-                description: str
-                tags: list[str] = field(default_factory=list)
-                created_at: datetime = field(default_factory=datetime.utcnow)
-        """),
-        "src/__PACKAGE_NAME__/domain/repositories/user_repository.py": dedent("""\
-            from abc import ABC, abstractmethod
-
-            from __PACKAGE_NAME__.domain.entities.user import User
-
-
-            class UserRepository(ABC):
-                @abstractmethod
-                async def add(self, user: User) -> User:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def update(self, user: User) -> User:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def get_by_id(self, user_id: str) -> User | None:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def get_by_email(self, email: str) -> User | None:
-                    raise NotImplementedError
-        """),
-        "src/__PACKAGE_NAME__/domain/repositories/sample_item_repository.py": dedent("""\
-            from abc import ABC, abstractmethod
-
-            from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
-
-
-            class SampleItemRepository(ABC):
-                @abstractmethod
-                async def add(self, item: SampleItem) -> SampleItem:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def get_by_id(self, item_id: str) -> SampleItem | None:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def list_all(self) -> list[SampleItem]:
-                    raise NotImplementedError
-        """),
-        "src/__PACKAGE_NAME__/application/services/auth_service.py": dedent("""\
-            from datetime import datetime
-            from uuid import uuid4
-
-            from corewishlib.auth import JWTManager, PasswordHasher
-
-            from __PACKAGE_NAME__.application.dto.auth_dto import (
-                AuthTokenResponseDTO,
-                AuthUserDTO,
-                LoginRequestDTO,
-                RegisterUserDTO,
-            )
-            from __PACKAGE_NAME__.domain.entities.user import User
-            from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
-
-
-            class AuthService:
-                def __init__(self, user_repository: UserRepository, jwt_manager: JWTManager, password_hasher: PasswordHasher, token_blocklist):
-                    self.user_repository = user_repository
-                    self.jwt_manager = jwt_manager
-                    self.password_hasher = password_hasher
-                    self.token_blocklist = token_blocklist
-
-                async def register_user(self, payload: RegisterUserDTO) -> AuthUserDTO:
-                    existing = await self.user_repository.get_by_email(payload.email)
-                    if existing is not None:
-                        raise ValueError("A user with this email already exists")
-                    user = User(
-                        id=str(uuid4()),
-                        email=str(payload.email).lower(),
-                        full_name=payload.full_name,
-                        password_hash=self.password_hasher.hash_password(payload.password),
-                        roles=["user"],
-                        is_active=True,
-                    )
-                    return self._to_user_dto(await self.user_repository.add(user))
-
-                async def login(self, payload: LoginRequestDTO) -> AuthTokenResponseDTO | None:
-                    user = await self.user_repository.get_by_email(payload.email)
-                    if user is None or not user.is_active:
-                        return None
-                    if not self.password_hasher.verify_password(payload.password, user.password_hash):
-                        return None
-                    user.last_login_at = datetime.utcnow()
-                    user = await self.user_repository.update(user)
-                    token_pair = self.jwt_manager.create_token_pair(subject=user.id, username=user.email, roles=user.roles)
-                    return AuthTokenResponseDTO(
-                        access_token=token_pair.access_token,
-                        refresh_token=token_pair.refresh_token,
-                        token_type=token_pair.token_type,
-                        expires_in=token_pair.expires_in,
-                        refresh_expires_in=token_pair.refresh_expires_in,
-                        user=self._to_user_dto(user),
-                    )
-
-                async def refresh_tokens(self, refresh_token: str) -> AuthTokenResponseDTO | None:
-                    try:
-                        payload = self.jwt_manager.verify_token(refresh_token, expected_type="refresh")
-                    except Exception:
-                        return None
-                    user = await self.user_repository.get_by_id(payload["sub"])
-                    if user is None or not user.is_active:
-                        return None
-                    token_pair = self.jwt_manager.create_token_pair(subject=user.id, username=user.email, roles=user.roles)
-                    return AuthTokenResponseDTO(
-                        access_token=token_pair.access_token,
-                        refresh_token=token_pair.refresh_token,
-                        token_type=token_pair.token_type,
-                        expires_in=token_pair.expires_in,
-                        refresh_expires_in=token_pair.refresh_expires_in,
-                        user=self._to_user_dto(user),
-                    )
-
-                async def get_current_user(self, access_token: str) -> AuthUserDTO | None:
-                    try:
-                        payload = self.jwt_manager.verify_token(access_token, expected_type="access")
-                    except Exception:
-                        return None
-                    if self.token_blocklist.contains(payload.get("jti", "")):
-                        return None
-                    user = await self.user_repository.get_by_id(payload["sub"])
-                    if user is None or not user.is_active:
-                        return None
-                    return self._to_user_dto(user)
-
-                async def logout(self, access_token: str) -> None:
-                    payload = self.jwt_manager.try_decode(access_token)
-                    if payload and payload.get("jti"):
-                        self.token_blocklist.add(payload["jti"])
-
-                def _to_user_dto(self, user: User) -> AuthUserDTO:
-                    return AuthUserDTO(
-                        id=user.id,
-                        email=user.email,
-                        full_name=user.full_name,
-                        roles=user.roles,
-                        is_active=user.is_active,
-                        created_at=user.created_at,
-                        last_login_at=user.last_login_at,
-                    )
-        """),
-        "src/__PACKAGE_NAME__/application/services/sample_item_service.py": dedent("""\
-            from uuid import uuid4
-
-            from corewishlib.utils import utc_now
-
-            from __PACKAGE_NAME__.application.dto.sample_item_dto import CreateSampleItemDTO, SampleItemDTO
-            from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
-            from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
-
-
-            class SampleItemService:
-                def __init__(self, repository: SampleItemRepository):
-                    self.repository = repository
-
-                async def create_item(self, payload: CreateSampleItemDTO) -> SampleItemDTO:
-                    entity = SampleItem(
-                        id=str(uuid4()),
-                        name=payload.name,
-                        description=payload.description,
-                        tags=payload.tags,
-                        created_at=utc_now(),
-                    )
-                    return self._to_dto(await self.repository.add(entity))
-
-                async def get_item(self, item_id: str) -> SampleItemDTO | None:
-                    entity = await self.repository.get_by_id(item_id)
-                    return self._to_dto(entity) if entity else None
-
-                async def list_items(self) -> list[SampleItemDTO]:
-                    return [self._to_dto(entity) for entity in await self.repository.list_all()]
-
-                def _to_dto(self, entity: SampleItem) -> SampleItemDTO:
-                    return SampleItemDTO(
-                        id=entity.id,
-                        name=entity.name,
-                        description=entity.description,
-                        tags=entity.tags,
-                        created_at=entity.created_at,
-                    )
-        """),
-    })
-
-    templates.update({
-        "src/__PACKAGE_NAME__/infrastructure/config/settings.py": dedent("""\
-            from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-            class Settings(BaseSettings):
-                model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
-
-                APP_NAME: str = "__SERVICE_NAME__"
-                APP_VERSION: str = "0.1.0"
-                DEBUG: bool = True
-                HOST: str = "0.0.0.0"
-                PORT: int = 8000
-                API_PREFIX: str = "/api/v1"
-                LOG_LEVEL: str = "INFO"
-                LOG_DIR: str = "logs"
-                CORS_ORIGINS: str = "*"
-                RATE_LIMIT_RPM: int = 120
-                DATABASE_URL: str = "sqlite:///./__PACKAGE_NAME__.db"
-                AUTH_JWT_SECRET_KEY: str = "change-this-in-development"
-                AUTH_JWT_ALGORITHM: str = "HS256"
-                AUTH_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-                AUTH_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-                AUTH_JWT_ISSUER: str = "__PACKAGE_NAME__"
-                AUTH_JWT_AUDIENCE: str = "__PACKAGE_NAME__-clients"
-                DEFAULT_ADMIN_EMAIL: str = "admin@example.com"
-                DEFAULT_ADMIN_PASSWORD: str = "ChangeMe123!"
-                REDIS_REFRESH_SESSION_PREFIX: str = "refresh_session:"
-                ENABLE_OPENSEARCH: bool = False
-                OPENSEARCH_URL: str = "https://localhost:9200"
-                OPENSEARCH_USERNAME: str = "admin"
-                OPENSEARCH_PASSWORD: str = "admin"
-                OPENSEARCH_INDEX_PREFIX: str = "__PACKAGE_NAME__-logs"
-                OPENSEARCH_APPLICATION_NAME: str = "__PACKAGE_NAME__"
-                OPENSEARCH_VERIFY_SSL: bool = False
-                ENABLE_REDIS: bool = False
-                REDIS_SENTINEL_CONNECTION: str = ""
-                ENABLE_RABBITMQ: bool = False
-                RABBITMQ_HOST: str = "localhost"
-                RABBITMQ_PORT: int = 5672
-                RABBITMQ_USERNAME: str = "guest"
-                RABBITMQ_PASSWORD: str = "guest"
-                RABBITMQ_VHOST: str = "/"
-                ENABLE_MINIO: bool = False
-                MINIO_HOST: str = "localhost"
-                MINIO_PORT: int = 9000
-                MINIO_ACCESS_KEY: str = "minioadmin"
-                MINIO_SECRET_KEY: str = "minioadmin"
-                MINIO_BUCKET_NAME: str = "uploads"
-                MINIO_SECURE: bool = False
-                ENABLE_VECTOR_DB: bool = False
-                VECTOR_DB_BACKEND: str = "milvus"
-                VECTOR_DB_COLLECTION_NAME: str = "sample_items"
-                VECTOR_DB_DIMENSION: int = 4
-                MILVUS_HOST: str = "localhost"
-                MILVUS_PORT: int = 19530
-                MILVUS_USER: str = ""
-                MILVUS_PASSWORD: str = ""
-                WEAVIATE_HTTP_HOST: str = "localhost"
-                WEAVIATE_HTTP_PORT: int = 8080
-                WEAVIATE_HTTP_SECURE: bool = False
-                WEAVIATE_GRPC_HOST: str = "localhost"
-                WEAVIATE_GRPC_PORT: int = 50051
-                WEAVIATE_GRPC_SECURE: bool = False
-                WEAVIATE_API_KEY: str = ""
-                ENABLE_CONSUL: bool = False
-                CONSUL_HOST: str = "localhost"
-                CONSUL_PORT: int = 8500
-                CONSUL_TOKEN: str = ""
-
-                @property
-                def cors_origins(self) -> list[str]:
-                    if self.CORS_ORIGINS.strip() == "*":
-                        return ["*"]
-                    return [item.strip() for item in self.CORS_ORIGINS.split(",") if item.strip()]
-
-
-            settings = Settings()
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/database/base.py": "from sqlalchemy.orm import declarative_base\n\n\nBase = declarative_base()\n",
-        "src/__PACKAGE_NAME__/infrastructure/database/session.py": dedent("""\
-            from sqlalchemy import create_engine
-            from sqlalchemy.orm import sessionmaker
-
-            from __PACKAGE_NAME__.infrastructure.config.settings import settings
-
-
-            engine_kwargs = {"future": True}
-            if settings.DATABASE_URL.startswith("sqlite"):
-                engine_kwargs["connect_args"] = {"check_same_thread": False}
-
-            engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
-            SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/database/models/__init__.py": dedent("""\
-            from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
-            from __PACKAGE_NAME__.infrastructure.database.models.user_model import UserModel
-
-            __all__ = ["SampleItemModel", "UserModel"]
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/database/models/user_model.py": dedent("""\
-            from sqlalchemy import Boolean, Column, DateTime, JSON, String
-
-            from __PACKAGE_NAME__.infrastructure.database.base import Base
-
-
-            class UserModel(Base):
-                __tablename__ = "users"
-
-                id = Column(String(36), primary_key=True)
-                email = Column(String(255), nullable=False, unique=True, index=True)
-                full_name = Column(String(120), nullable=False)
-                password_hash = Column(String(512), nullable=False)
-                roles = Column(JSON, nullable=False, default=list)
-                is_active = Column(Boolean, nullable=False, default=True)
-                created_at = Column(DateTime, nullable=False)
-                last_login_at = Column(DateTime, nullable=True)
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/database/models/sample_item_model.py": dedent("""\
-            from sqlalchemy import Column, DateTime, JSON, String
-
-            from __PACKAGE_NAME__.infrastructure.database.base import Base
-
-
-            class SampleItemModel(Base):
-                __tablename__ = "sample_items"
-
-                id = Column(String(36), primary_key=True)
-                name = Column(String(120), nullable=False)
-                description = Column(String(500), nullable=False, default="")
-                tags = Column(JSON, nullable=False, default=list)
-                created_at = Column(DateTime, nullable=False)
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/logging/setup.py": dedent("""\
-            from loguru import logger
-
-            from corewishlib.logging import OpenSearchConfig, cleanup_opensearch_logging, setup_logging, setup_opensearch_logging
-
-
-            def configure_logging(settings) -> None:
-                setup_logging(service_name=settings.APP_NAME.lower().replace(" ", "-"), log_dir=settings.LOG_DIR, level=settings.LOG_LEVEL)
-                if settings.ENABLE_OPENSEARCH:
-                    setup_opensearch_logging(
-                        OpenSearchConfig(
-                            opensearch_url=settings.OPENSEARCH_URL,
-                            username=settings.OPENSEARCH_USERNAME,
-                            password=settings.OPENSEARCH_PASSWORD,
-                            base_index_name=settings.OPENSEARCH_INDEX_PREFIX,
-                            application_name=settings.OPENSEARCH_APPLICATION_NAME,
-                            verify_ssl=settings.OPENSEARCH_VERIFY_SSL,
-                        )
-                    )
-                logger.info("Application logging configured")
-
-
-            def cleanup_logging() -> None:
-                cleanup_opensearch_logging()
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_token_blocklist.py": dedent("""\
-            class InMemoryTokenBlocklist:
-                def __init__(self):
-                    self._revoked = set()
-
-                def add(self, token_id: str) -> None:
-                    self._revoked.add(token_id)
-
-                def contains(self, token_id: str) -> bool:
-                    return token_id in self._revoked
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_user_repository.py": dedent("""\
-            from __PACKAGE_NAME__.domain.entities.user import User
-            from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
-            from __PACKAGE_NAME__.infrastructure.database.models.user_model import UserModel
-
-
-            class SQLAlchemyUserRepository(UserRepository):
-                def __init__(self, session_factory):
-                    self.session_factory = session_factory
-
-                async def add(self, user: User) -> User:
-                    with self.session_factory() as session:
-                        model = UserModel(
-                            id=user.id,
-                            email=user.email,
-                            full_name=user.full_name,
-                            password_hash=user.password_hash,
-                            roles=user.roles,
-                            is_active=user.is_active,
-                            created_at=user.created_at,
-                            last_login_at=user.last_login_at,
-                        )
-                        session.add(model)
-                        session.commit()
-                        return self._to_domain(model)
-
-                async def update(self, user: User) -> User:
-                    with self.session_factory() as session:
-                        model = session.query(UserModel).filter_by(id=user.id).first()
-                        model.email = user.email
-                        model.full_name = user.full_name
-                        model.password_hash = user.password_hash
-                        model.roles = user.roles
-                        model.is_active = user.is_active
-                        model.last_login_at = user.last_login_at
-                        session.commit()
-                        return self._to_domain(model)
-
-                async def get_by_id(self, user_id: str) -> User | None:
-                    with self.session_factory() as session:
-                        model = session.query(UserModel).filter_by(id=user_id).first()
-                        return self._to_domain(model) if model else None
-
-                async def get_by_email(self, email: str) -> User | None:
-                    with self.session_factory() as session:
-                        model = session.query(UserModel).filter_by(email=str(email).lower()).first()
-                        return self._to_domain(model) if model else None
-
-                def _to_domain(self, model: UserModel) -> User:
-                    return User(
-                        id=model.id,
-                        email=model.email,
-                        full_name=model.full_name,
-                        password_hash=model.password_hash,
-                        roles=list(model.roles or []),
-                        is_active=model.is_active,
-                        created_at=model.created_at,
-                        last_login_at=model.last_login_at,
-                    )
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_sample_item_repository.py": dedent("""\
-            from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
-            from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
-            from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
-
-
-            class SQLAlchemySampleItemRepository(SampleItemRepository):
-                def __init__(self, session_factory):
-                    self.session_factory = session_factory
-
-                async def add(self, item: SampleItem) -> SampleItem:
-                    with self.session_factory() as session:
-                        model = SampleItemModel(
-                            id=item.id,
-                            name=item.name,
-                            description=item.description,
-                            tags=item.tags,
-                            created_at=item.created_at,
-                        )
-                        session.add(model)
-                        session.commit()
-                        return self._to_domain(model)
-
-                async def get_by_id(self, item_id: str) -> SampleItem | None:
-                    with self.session_factory() as session:
-                        model = session.query(SampleItemModel).filter_by(id=item_id).first()
-                        return self._to_domain(model) if model else None
-
-                async def list_all(self) -> list[SampleItem]:
-                    with self.session_factory() as session:
-                        models = session.query(SampleItemModel).order_by(SampleItemModel.created_at.desc()).all()
-                        return [self._to_domain(model) for model in models]
-
-                def _to_domain(self, model: SampleItemModel) -> SampleItem:
-                    return SampleItem(
-                        id=model.id,
-                        name=model.name,
-                        description=model.description,
-                        tags=list(model.tags or []),
-                        created_at=model.created_at,
-                    )
-        """),
-    })
-
-    templates.update({
-        "alembic/env.py": dedent("""\
-            from __future__ import with_statement
-
-            from logging.config import fileConfig
-
-            from alembic import context
-            from sqlalchemy import engine_from_config, pool
-
-            from __PACKAGE_NAME__.infrastructure.config.settings import settings
-            from __PACKAGE_NAME__.infrastructure.database.base import Base
-            from __PACKAGE_NAME__.infrastructure.database.models import sample_item_model, user_model
-
-
-            config = context.config
-            config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
-
-            if config.config_file_name is not None:
-                fileConfig(config.config_file_name)
-
-            target_metadata = Base.metadata
-
-
-            def run_migrations_offline() -> None:
-                context.configure(
-                    url=config.get_main_option("sqlalchemy.url"),
-                    target_metadata=target_metadata,
-                    literal_binds=True,
-                    compare_type=True,
-                )
-                with context.begin_transaction():
-                    context.run_migrations()
-
-
-            def run_migrations_online() -> None:
-                connectable = engine_from_config(
-                    config.get_section(config.config_ini_section, {}),
-                    prefix="sqlalchemy.",
-                    poolclass=pool.NullPool,
-                )
-                with connectable.connect() as connection:
-                    context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
-                    with context.begin_transaction():
-                        context.run_migrations()
-
-
-            if context.is_offline_mode():
-                run_migrations_offline()
-            else:
-                run_migrations_online()
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py": dedent("""\
-            from corewishlib.auth import JWTManager, PasswordHasher
-            from corewishlib.process import HealthTracker
-
-            from __PACKAGE_NAME__.application.services.auth_service import AuthService
-            from __PACKAGE_NAME__.application.services.sample_item_service import SampleItemService
-            from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal
-            from __PACKAGE_NAME__.infrastructure.integrations.consul_client import create_consul_service
-            from __PACKAGE_NAME__.infrastructure.integrations.minio_client import create_minio_service
-            from __PACKAGE_NAME__.infrastructure.integrations.rabbitmq_client import create_rabbitmq_publisher
-            from __PACKAGE_NAME__.infrastructure.integrations.redis_client import create_redis_client
-            from __PACKAGE_NAME__.infrastructure.integrations.vectordb_client import create_vector_db_service
-            from __PACKAGE_NAME__.infrastructure.repositories.in_memory_token_blocklist import InMemoryTokenBlocklist
-            from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_sample_item_repository import SQLAlchemySampleItemRepository
-            from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository
-
-
-            class ServiceContainer:
-                def __init__(self, settings):
-                    self.settings = settings
-                    self.health_tracker = HealthTracker()
-                    self.jwt_manager = JWTManager(
-                        secret_key=settings.AUTH_JWT_SECRET_KEY,
-                        algorithm=settings.AUTH_JWT_ALGORITHM,
-                        issuer=settings.AUTH_JWT_ISSUER,
-                        audience=settings.AUTH_JWT_AUDIENCE,
-                        access_token_expire_minutes=settings.AUTH_ACCESS_TOKEN_EXPIRE_MINUTES,
-                        refresh_token_expire_days=settings.AUTH_REFRESH_TOKEN_EXPIRE_DAYS,
-                    )
-                    self.password_hasher = PasswordHasher()
-                    self.token_blocklist = InMemoryTokenBlocklist()
-                    self.user_repository = SQLAlchemyUserRepository(SessionLocal)
-                    self.sample_item_repository = SQLAlchemySampleItemRepository(SessionLocal)
-                    self.auth_service = AuthService(
-                        user_repository=self.user_repository,
-                        jwt_manager=self.jwt_manager,
-                        password_hasher=self.password_hasher,
-                        token_blocklist=self.token_blocklist,
-                    )
-                    self.sample_item_service = SampleItemService(self.sample_item_repository)
-                    self.redis_client = None
-                    self.rabbitmq_publisher = None
-                    self.minio_service = None
-                    self.vector_db_service = None
-                    self.consul_service = None
-
-                async def startup(self):
-                    self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, create_redis_client(self.settings))
-                    self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, create_minio_service(self.settings))
-                    self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, create_vector_db_service(self.settings))
-                    self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, create_consul_service(self.settings))
-                    self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, create_rabbitmq_publisher(self.settings))
-
-                async def shutdown(self):
-                    if self.vector_db_service is not None:
-                        await self.vector_db_service.close()
-                    if self.rabbitmq_publisher is not None:
-                        self.rabbitmq_publisher.close()
-                    if self.minio_service is not None:
-                        self.minio_service.close()
-
-                async def _track_async(self, component: str, enabled: bool, awaitable):
-                    if not enabled:
-                        return None
-                    self.health_tracker.set_initializing(component)
-                    try:
-                        result = await awaitable
-                        if result is None:
-                            self.health_tracker.set_unhealthy(component, "enabled but not configured")
-                        else:
-                            self.health_tracker.set_healthy(component)
-                        return result
-                    except Exception as exc:
-                        self.health_tracker.set_unhealthy(component, str(exc))
-                        return None
-
-                def integration_summary(self) -> dict:
-                    return {
-                        "database": True,
-                        "redis": self.redis_client is not None,
-                        "rabbitmq": self.rabbitmq_publisher is not None,
-                        "minio": self.minio_service is not None,
-                        "vector_db": self.vector_db_service is not None,
-                        "consul": self.consul_service is not None,
-                    }
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/seeding/seeders.py": dedent("""\
-            from datetime import datetime
-            from uuid import uuid4
+        from corewishlib.utils import utc_now_naive
+    ''')
+    if include_auth:
+        return header + dedent('''\
 
             from corewishlib.auth import PasswordHasher
 
@@ -2625,6 +2740,7 @@ def get_templates(
 
 
             def seed_users(session, settings) -> None:
+                """Create the default admin account from DEFAULT_ADMIN_* settings."""
                 existing = session.query(UserModel).filter_by(email=settings.DEFAULT_ADMIN_EMAIL.lower()).first()
                 if existing is not None:
                     return
@@ -2637,13 +2753,14 @@ def get_templates(
                         password_hash=hasher.hash_password(settings.DEFAULT_ADMIN_PASSWORD),
                         roles=["admin", "user"],
                         is_active=True,
-                        created_at=datetime.utcnow(),
+                        created_at=utc_now_naive(),
                         last_login_at=None,
                     )
                 )
 
 
             def seed_sample_items(session, settings) -> None:
+                """Insert a couple of demo items when the table is empty."""
                 if session.query(SampleItemModel).count() > 0:
                     return
                 session.add_all([
@@ -2652,218 +2769,301 @@ def get_templates(
                         name="Starter Item",
                         description="Seeded sample item for local development",
                         tags=["seed", "demo"],
-                        created_at=datetime.utcnow(),
+                        created_at=utc_now_naive(),
                     ),
                     SampleItemModel(
                         id=str(uuid4()),
                         name="Second Item",
                         description="Another seeded item",
                         tags=["seed"],
-                        created_at=datetime.utcnow(),
+                        created_at=utc_now_naive(),
                     ),
                 ])
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/integrations/redis_client.py": dedent("""\
-            from corewishlib.messaging.redis import get_redis_sentinel_client, parse_sentinel_connection_string
+        ''')
+    return header + dedent('''\
+
+        from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
 
 
-            async def create_redis_client(settings):
-                if not settings.ENABLE_REDIS or not settings.REDIS_SENTINEL_CONNECTION:
-                    return None
-                config = parse_sentinel_connection_string(settings.REDIS_SENTINEL_CONNECTION)
-                _, redis_client = await get_redis_sentinel_client(config)
-                return redis_client
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/integrations/rabbitmq_client.py": dedent("""\
-            from corewishlib.messaging.rabbitmq import RabbitMQPublisher, RabbitMQSettings
+        def register_seeders(registry) -> None:
+            registry.register("sample_items", seed_sample_items)
 
 
-            async def create_rabbitmq_publisher(settings):
-                if not settings.ENABLE_RABBITMQ:
-                    return None
-                return RabbitMQPublisher(
-                    RabbitMQSettings(
-                        host=settings.RABBITMQ_HOST,
-                        port=settings.RABBITMQ_PORT,
-                        username=settings.RABBITMQ_USERNAME,
-                        password=settings.RABBITMQ_PASSWORD,
-                        virtual_host=settings.RABBITMQ_VHOST,
-                    )
-                )
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/integrations/minio_client.py": dedent("""\
-            from corewishlib.storage import MinioConfig, MinioService
+        def seed_sample_items(session, settings) -> None:
+            """Insert a couple of demo items when the table is empty."""
+            if session.query(SampleItemModel).count() > 0:
+                return
+            session.add_all([
+                SampleItemModel(
+                    id=str(uuid4()),
+                    name="Starter Item",
+                    description="Seeded sample item for local development",
+                    tags=["seed", "demo"],
+                    created_at=utc_now_naive(),
+                ),
+                SampleItemModel(
+                    id=str(uuid4()),
+                    name="Second Item",
+                    description="Another seeded item",
+                    tags=["seed"],
+                    created_at=utc_now_naive(),
+                ),
+            ])
+    ''')
 
 
-            async def create_minio_service(settings):
-                if not settings.ENABLE_MINIO:
-                    return None
-                return MinioService(
-                    MinioConfig(
-                        host=settings.MINIO_HOST,
-                        port=settings.MINIO_PORT,
-                        access_key=settings.MINIO_ACCESS_KEY,
-                        secret_key=settings.MINIO_SECRET_KEY,
-                        bucket_name=settings.MINIO_BUCKET_NAME,
-                        secure=settings.MINIO_SECURE,
-                    )
-                )
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/integrations/vectordb_client.py": dedent("""\
-            from corewishlib.storage import MilvusVectorDBConfig, VectorDBService, WeaviateVectorDBConfig
+_INTEGRATION_REDIS = dedent('''\
+    """Redis bootstrap: connects through Sentinel using corewishlib helpers."""
+
+    from corewishlib.messaging.redis import get_redis_sentinel_client, parse_sentinel_connection_string
 
 
-            async def create_vector_db_service(settings):
-                if not settings.ENABLE_VECTOR_DB:
-                    return None
-                if settings.VECTOR_DB_BACKEND.lower() == "weaviate":
-                    config = WeaviateVectorDBConfig(
-                        http_host=settings.WEAVIATE_HTTP_HOST,
-                        http_port=settings.WEAVIATE_HTTP_PORT,
-                        http_secure=settings.WEAVIATE_HTTP_SECURE,
-                        grpc_host=settings.WEAVIATE_GRPC_HOST,
-                        grpc_port=settings.WEAVIATE_GRPC_PORT,
-                        grpc_secure=settings.WEAVIATE_GRPC_SECURE,
-                        api_key=settings.WEAVIATE_API_KEY,
-                        collection_name=settings.VECTOR_DB_COLLECTION_NAME,
-                        dimension=settings.VECTOR_DB_DIMENSION,
-                        extra_fields=[{"name": "name", "dtype": "text"}, {"name": "description", "dtype": "text"}],
-                    )
-                else:
-                    from pymilvus import DataType
-
-                    config = MilvusVectorDBConfig(
-                        host=settings.MILVUS_HOST,
-                        port=settings.MILVUS_PORT,
-                        user=settings.MILVUS_USER,
-                        password=settings.MILVUS_PASSWORD,
-                        collection_name=settings.VECTOR_DB_COLLECTION_NAME,
-                        dimension=settings.VECTOR_DB_DIMENSION,
-                        extra_fields=[
-                            {"name": "name", "dtype": DataType.VARCHAR, "max_length": 128},
-                            {"name": "description", "dtype": DataType.VARCHAR, "max_length": 512},
-                        ],
-                    )
-                return VectorDBService(config)
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/integrations/consul_client.py": dedent("""\
-            from corewishlib.discovery import ConsulService
+    async def create_redis_client(settings):
+        """Return an async Redis client, or None when disabled/unconfigured."""
+        if not settings.ENABLE_REDIS or not settings.REDIS_SENTINEL_CONNECTION:
+            return None
+        config = parse_sentinel_connection_string(settings.REDIS_SENTINEL_CONNECTION)
+        _, redis_client = await get_redis_sentinel_client(config)
+        return redis_client
+''')
 
 
-            async def create_consul_service(settings):
-                if not settings.ENABLE_CONSUL:
-                    return None
-                return ConsulService(host=settings.CONSUL_HOST, port=settings.CONSUL_PORT, token=settings.CONSUL_TOKEN or None)
-        """),
-    })
+_INTEGRATION_RABBITMQ = dedent('''\
+    """RabbitMQ bootstrap: publisher wired from application settings."""
 
-    templates.update({
-        "README.md": dedent("""\
-            # __SERVICE_NAME__
-
-            This project was generated with `corewishlib-api` and is designed as a development-ready onion architecture backend.
-
-            ## Layers
-
-            - `domain`: entities and repository contracts
-            - `application`: DTOs and use-case services
-            - `infrastructure`: SQLAlchemy models, repositories, migrations, seeders, logging, and integrations
-            - `api`: FastAPI app, routes, dependencies, and websocket registration
-
-            ## Included
-
-            - JWT auth with register, login, refresh, logout, and current-user endpoints
-            - persisted refresh sessions in the database, with optional Redis cache
-            - role-based authorization helpers with `authorized(...)` and `authorize_route(...)`
-            - sample `User` and `SampleItem` entities
-            - SQLAlchemy repositories
-            - Alembic migration setup with an initial migration
-            - database seeding command
-            - `corewishlib` middleware stack
-            - optional Redis, RabbitMQ, MinIO, vector DB, Consul, and OpenSearch bootstrap
-
-            ## Quick Start
-
-            ```bash
-            python -m venv .venv
-            .venv\\Scripts\\activate
-            pip install -e .
-            copy .env.example .env
-            python scripts/manage_db.py upgrade
-            python scripts/manage_db.py seed
-            uvicorn main:app --reload
-            ```
-
-            ## Auth Flow
-
-            - `POST /api/v1/auth/register`
-            - `POST /api/v1/auth/login`
-            - `POST /api/v1/auth/refresh`
-            - `POST /api/v1/auth/logout`
-            - `GET /api/v1/auth/me`
-
-            Refresh tokens are stored persistently. Logging out revokes the refresh session. Access tokens remain valid until they expire, which keeps the API stateless for normal request authentication.
-
-            ## Authorization
-
-            The template provides an `authorized(...)` dependency helper that feels similar to a .NET `[Authorize]` attribute:
-
-            ```python
-            from fastapi import APIRouter
-
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorized
+    from corewishlib.messaging.rabbitmq import RabbitMQPublisher, RabbitMQSettings
 
 
-            router = APIRouter()
+    async def create_rabbitmq_publisher(settings):
+        """Return a RabbitMQ publisher, or None when disabled."""
+        if not settings.ENABLE_RABBITMQ:
+            return None
+        return RabbitMQPublisher(
+            RabbitMQSettings(
+                host=settings.RABBITMQ_HOST,
+                port=settings.RABBITMQ_PORT,
+                username=settings.RABBITMQ_USERNAME,
+                password=settings.RABBITMQ_PASSWORD,
+                virtual_host=settings.RABBITMQ_VHOST,
+            )
+        )
+''')
 
 
-            @router.get("/admin", dependencies=[authorized("admin")])
-            async def admin_only():
-                return {"ok": True}
-            ```
+_INTEGRATION_MINIO = dedent('''\
+    """MinIO bootstrap: async object-storage service from application settings."""
 
-            You can also use `authorized()` with no roles when you only need authentication.
-
-            If you prefer to keep authorization attached to the route decorator itself, the template also includes `authorize_route(...)`:
-
-            ```python
-            from fastapi import APIRouter
-
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
+    from corewishlib.storage import MinioConfig, MinioService
 
 
-            router = APIRouter()
+    async def create_minio_service(settings):
+        """Return an async MinIO service, or None when disabled."""
+        if not settings.ENABLE_MINIO:
+            return None
+        return MinioService(
+            MinioConfig(
+                host=settings.MINIO_HOST,
+                port=settings.MINIO_PORT,
+                access_key=settings.MINIO_ACCESS_KEY,
+                secret_key=settings.MINIO_SECRET_KEY,
+                bucket_name=settings.MINIO_BUCKET_NAME,
+                secure=settings.MINIO_SECURE,
+            )
+        )
+''')
 
 
-            @authorize_route(router.get, "/reports", roles=("admin",))
-            async def reports():
-                return {"ok": True}
-            ```
+_INTEGRATION_VECTORDB = dedent('''\
+    """Vector database bootstrap: supports Milvus and Weaviate backends."""
 
-            ## Database Commands
+    from corewishlib.storage import MilvusVectorDBConfig, VectorDBService, WeaviateVectorDBConfig
 
-            ```bash
-            python scripts/manage_db.py upgrade
-            python scripts/manage_db.py revision "add_orders_table"
-            python scripts/manage_db.py seed
-            ```
 
-            ## Optional Local Tooling
+    async def create_vector_db_service(settings):
+        """Return a VectorDBService for the configured backend, or None when disabled."""
+        if not settings.ENABLE_VECTOR_DB:
+            return None
+        if settings.VECTOR_DB_BACKEND.lower() == "weaviate":
+            config = WeaviateVectorDBConfig(
+                http_host=settings.WEAVIATE_HTTP_HOST,
+                http_port=settings.WEAVIATE_HTTP_PORT,
+                http_secure=settings.WEAVIATE_HTTP_SECURE,
+                grpc_host=settings.WEAVIATE_GRPC_HOST,
+                grpc_port=settings.WEAVIATE_GRPC_PORT,
+                grpc_secure=settings.WEAVIATE_GRPC_SECURE,
+                api_key=settings.WEAVIATE_API_KEY,
+                collection_name=settings.VECTOR_DB_COLLECTION_NAME,
+                dimension=settings.VECTOR_DB_DIMENSION,
+                extra_fields=[{"name": "name", "dtype": "text"}, {"name": "description", "dtype": "text"}],
+            )
+        else:
+            from pymilvus import DataType
 
-            If the project was generated with `--docker`, you will also get `Dockerfile`, `.dockerignore`, and `docker-compose.yml`.
+            config = MilvusVectorDBConfig(
+                host=settings.MILVUS_HOST,
+                port=settings.MILVUS_PORT,
+                user=settings.MILVUS_USER,
+                password=settings.MILVUS_PASSWORD,
+                collection_name=settings.VECTOR_DB_COLLECTION_NAME,
+                dimension=settings.VECTOR_DB_DIMENSION,
+                extra_fields=[
+                    {"name": "name", "dtype": DataType.VARCHAR, "max_length": 128},
+                    {"name": "description", "dtype": DataType.VARCHAR, "max_length": 512},
+                ],
+            )
+        return VectorDBService(config)
+''')
 
-            If the project was generated with `--devcontainer`, you will also get a `.devcontainer/` setup for VS Code.
-        """),
-        "alembic/versions/0001_initial_schema.py": dedent("""\
-            \"\"\"initial schema
+
+_INTEGRATION_CONSUL = dedent('''\
+    """Consul bootstrap: service discovery client from application settings."""
+
+    from corewishlib.discovery import ConsulService
+
+
+    async def create_consul_service(settings):
+        """Return a Consul client, or None when disabled."""
+        if not settings.ENABLE_CONSUL:
+            return None
+        return ConsulService(host=settings.CONSUL_HOST, port=settings.CONSUL_PORT, token=settings.CONSUL_TOKEN or None)
+''')
+
+
+# ---------------------------------------------------------------------------
+# Alembic (migrations)
+# ---------------------------------------------------------------------------
+
+def _render_alembic_env(include_auth: bool) -> str:
+    """alembic/env.py wired to application settings and Base.metadata."""
+    model_import = (
+        "from __PACKAGE_NAME__.infrastructure.database import models  # noqa: F401"
+    )
+    return dedent(f'''\
+        """Alembic environment.
+
+        Reads the database URL from application settings and autogenerates
+        against Base.metadata, so `manage_db.py revision` picks up model changes.
+        """
+
+        from logging.config import fileConfig
+
+        from alembic import context
+        from sqlalchemy import engine_from_config, pool
+
+        from __PACKAGE_NAME__.infrastructure.config.settings import settings
+        from __PACKAGE_NAME__.infrastructure.database.base import Base
+
+        # Importing the models package registers every table on Base.metadata.
+        {model_import}
+
+        config = context.config
+        config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+
+        if config.config_file_name is not None:
+            fileConfig(config.config_file_name)
+
+        target_metadata = Base.metadata
+
+
+        def run_migrations_offline() -> None:
+            """Generate SQL without a live database connection."""
+            context.configure(
+                url=config.get_main_option("sqlalchemy.url"),
+                target_metadata=target_metadata,
+                literal_binds=True,
+                compare_type=True,
+            )
+            with context.begin_transaction():
+                context.run_migrations()
+
+
+        def run_migrations_online() -> None:
+            """Run migrations against the configured database."""
+            connectable = engine_from_config(
+                config.get_section(config.config_ini_section, {{}}),
+                prefix="sqlalchemy.",
+                poolclass=pool.NullPool,
+            )
+            with connectable.connect() as connection:
+                context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+                with context.begin_transaction():
+                    context.run_migrations()
+
+
+        if context.is_offline_mode():
+            run_migrations_offline()
+        else:
+            run_migrations_online()
+    ''')
+
+
+def _render_initial_migration(include_auth: bool) -> str:
+    """First migration creating the scaffold's tables."""
+    upgrade_parts = []
+    downgrade_parts = []
+    if include_auth:
+        upgrade_parts.append(dedent('''\
+            op.create_table(
+                "users",
+                sa.Column("id", sa.String(length=36), nullable=False),
+                sa.Column("email", sa.String(length=255), nullable=False),
+                sa.Column("full_name", sa.String(length=120), nullable=False),
+                sa.Column("password_hash", sa.String(length=512), nullable=False),
+                sa.Column("roles", sa.JSON(), nullable=False),
+                sa.Column("is_active", sa.Boolean(), nullable=False),
+                sa.Column("created_at", sa.DateTime(), nullable=False),
+                sa.Column("last_login_at", sa.DateTime(), nullable=True),
+                sa.PrimaryKeyConstraint("id"),
+            )
+            op.create_index("ix_users_email", "users", ["email"], unique=True)
+
+            op.create_table(
+                "refresh_token_sessions",
+                sa.Column("id", sa.String(length=64), nullable=False),
+                sa.Column("user_id", sa.String(length=36), nullable=False),
+                sa.Column("token_hash", sa.String(length=128), nullable=False),
+                sa.Column("expires_at", sa.DateTime(), nullable=False),
+                sa.Column("created_at", sa.DateTime(), nullable=False),
+                sa.Column("revoked_at", sa.DateTime(), nullable=True),
+                sa.PrimaryKeyConstraint("id"),
+            )
+            op.create_index("ix_refresh_token_sessions_user_id", "refresh_token_sessions", ["user_id"], unique=False)
+        '''))
+        downgrade_parts.append(dedent('''\
+            op.drop_index("ix_refresh_token_sessions_user_id", table_name="refresh_token_sessions")
+            op.drop_table("refresh_token_sessions")
+            op.drop_index("ix_users_email", table_name="users")
+            op.drop_table("users")
+        '''))
+    upgrade_parts.append(dedent('''\
+        op.create_table(
+            "sample_items",
+            sa.Column("id", sa.String(length=36), nullable=False),
+            sa.Column("name", sa.String(length=120), nullable=False),
+            sa.Column("description", sa.String(length=500), nullable=False),
+            sa.Column("tags", sa.JSON(), nullable=False),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.PrimaryKeyConstraint("id"),
+        )
+    '''))
+    downgrade_parts.insert(0, 'op.drop_table("sample_items")\n')
+
+    def _indent_block(block: str) -> str:
+        return "\n".join(f"    {line}" if line else "" for line in block.rstrip("\n").split("\n"))
+
+    upgrade_body = "\n\n".join(_indent_block(part) for part in upgrade_parts)
+    downgrade_body = "\n\n".join(_indent_block(part) for part in downgrade_parts)
+
+    return (
+        dedent('''\
+            """initial schema
 
             Revision ID: 0001_initial_schema
             Revises:
             Create Date: 2026-01-01 00:00:00
-            \"\"\"
+            """
             from alembic import op
             import sqlalchemy as sa
-
 
             revision = "0001_initial_schema"
             down_revision = None
@@ -2872,623 +3072,741 @@ def get_templates(
 
 
             def upgrade() -> None:
-                op.create_table(
-                    "users",
-                    sa.Column("id", sa.String(length=36), nullable=False),
-                    sa.Column("email", sa.String(length=255), nullable=False),
-                    sa.Column("full_name", sa.String(length=120), nullable=False),
-                    sa.Column("password_hash", sa.String(length=512), nullable=False),
-                    sa.Column("roles", sa.JSON(), nullable=False),
-                    sa.Column("is_active", sa.Boolean(), nullable=False),
-                    sa.Column("created_at", sa.DateTime(), nullable=False),
-                    sa.Column("last_login_at", sa.DateTime(), nullable=True),
-                    sa.PrimaryKeyConstraint("id"),
-                )
-                op.create_index("ix_users_email", "users", ["email"], unique=True)
-
-                op.create_table(
-                    "refresh_token_sessions",
-                    sa.Column("id", sa.String(length=64), nullable=False),
-                    sa.Column("user_id", sa.String(length=36), nullable=False),
-                    sa.Column("token_hash", sa.String(length=128), nullable=False),
-                    sa.Column("expires_at", sa.DateTime(), nullable=False),
-                    sa.Column("created_at", sa.DateTime(), nullable=False),
-                    sa.Column("revoked_at", sa.DateTime(), nullable=True),
-                    sa.PrimaryKeyConstraint("id"),
-                )
-                op.create_index("ix_refresh_token_sessions_user_id", "refresh_token_sessions", ["user_id"], unique=False)
-
-                op.create_table(
-                    "sample_items",
-                    sa.Column("id", sa.String(length=36), nullable=False),
-                    sa.Column("name", sa.String(length=120), nullable=False),
-                    sa.Column("description", sa.String(length=500), nullable=False),
-                    sa.Column("tags", sa.JSON(), nullable=False),
-                    sa.Column("created_at", sa.DateTime(), nullable=False),
-                    sa.PrimaryKeyConstraint("id"),
-                )
-
-
-            def downgrade() -> None:
-                op.drop_table("sample_items")
-                op.drop_index("ix_refresh_token_sessions_user_id", table_name="refresh_token_sessions")
-                op.drop_table("refresh_token_sessions")
-                op.drop_index("ix_users_email", table_name="users")
-                op.drop_table("users")
-        """),
-        "src/__PACKAGE_NAME__/api/dependencies/authorization.py": dedent("""\
-            from corewishlib.auth import authorize, authorized_route as _authorized_route
-
-            from __PACKAGE_NAME__.api.dependencies.auth import get_current_user
-
-
-            def authorized(*roles: str):
-                role_list = [role for role in roles if role]
-                return authorize(get_current_user, roles=role_list or None)
-
-
-            def authorize_route(route_factory, *route_args, roles: tuple[str, ...] = (), **route_kwargs):
-                role_list = [role for role in roles if role]
-                return _authorized_route(
-                    route_factory,
-                    *route_args,
-                    current_user_dependency=get_current_user,
-                    roles=role_list or None,
-                    **route_kwargs,
-                )
-        """),
-        "src/__PACKAGE_NAME__/api/routes/auth.py": dedent("""\
-            from fastapi import APIRouter, Depends, HTTPException, Request, status
-
-            from corewishlib.responses import success_response
-
-            from __PACKAGE_NAME__.api.dependencies.auth import get_current_user
-            from __PACKAGE_NAME__.application.dto.auth_dto import LoginRequestDTO, RefreshTokenDTO, RegisterUserDTO
-
-
-            router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-            @router.post("/register")
-            async def register_user(payload: RegisterUserDTO, request: Request):
-                try:
-                    user = await request.app.state.container.auth_service.register_user(payload)
-                except ValueError as exc:
-                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-                return success_response(message="User registered successfully", data=user.model_dump())
-
-
-            @router.post("/login")
-            async def login(payload: LoginRequestDTO, request: Request):
-                result = await request.app.state.container.auth_service.login(payload)
-                if result is None:
-                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-                return success_response(message="Login successful", data=result.model_dump())
-
-
-            @router.post("/refresh")
-            async def refresh(payload: RefreshTokenDTO, request: Request):
-                result = await request.app.state.container.auth_service.refresh_tokens(payload.refresh_token)
-                if result is None:
-                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
-                return success_response(message="Token refreshed successfully", data=result.model_dump())
-
-
-            @router.post("/logout")
-            async def logout(payload: RefreshTokenDTO, request: Request):
-                revoked = await request.app.state.container.auth_service.logout(payload.refresh_token)
-                return success_response(message="Logout successful", data={"revoked": revoked})
-
-
-            @router.get("/me")
-            async def me(current_user=Depends(get_current_user)):
-                return success_response(message="Current user retrieved successfully", data=current_user.model_dump())
-        """),
-        "src/__PACKAGE_NAME__/api/routes/system.py": dedent("""\
-            from fastapi import APIRouter, Request
-
-            from corewishlib.responses import success_response
-
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
-
-
-            router = APIRouter(prefix="/system", tags=["system"])
-
-
-            @router.get("/info")
-            async def get_system_info(request: Request):
-                container = request.app.state.container
-                return success_response(
-                    message="System information retrieved successfully",
-                    data={
-                        "service": container.settings.APP_NAME,
-                        "version": container.settings.APP_VERSION,
-                        "debug": container.settings.DEBUG,
-                        "integrations": container.integration_summary(),
-                        "health": container.health_tracker.summary(),
-                    },
-                )
-
-
-            @authorize_route(router.get, "/admin-only", roles=("admin",))
-            async def admin_only():
-                return success_response(message="Admin access granted", data={"authorized": True})
-        """),
-        "src/__PACKAGE_NAME__/domain/entities/refresh_token_session.py": dedent("""\
-            from dataclasses import dataclass
-            from datetime import datetime
-
-
-            @dataclass(slots=True)
-            class RefreshTokenSession:
-                id: str
-                user_id: str
-                token_hash: str
-                expires_at: datetime
-                created_at: datetime
-                revoked_at: datetime | None = None
-        """),
-        "src/__PACKAGE_NAME__/domain/repositories/refresh_token_session_repository.py": dedent("""\
-            from abc import ABC, abstractmethod
-
-            from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
-
-
-            class RefreshTokenSessionRepository(ABC):
-                @abstractmethod
-                async def add(self, session: RefreshTokenSession) -> RefreshTokenSession:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def get_active(self, token_id: str) -> RefreshTokenSession | None:
-                    raise NotImplementedError
-
-                @abstractmethod
-                async def revoke(self, token_id: str) -> bool:
-                    raise NotImplementedError
-
-                @abstractmethod
-                def set_redis_client(self, redis_client) -> None:
-                    raise NotImplementedError
-        """),
-        "src/__PACKAGE_NAME__/application/services/auth_service.py": dedent("""\
-            import hashlib
-            from datetime import datetime, timezone
-            from uuid import uuid4
-
-            from corewishlib.auth import JWTManager, PasswordHasher
-
-            from __PACKAGE_NAME__.application.dto.auth_dto import AuthTokenResponseDTO, AuthUserDTO, LoginRequestDTO, RegisterUserDTO
-            from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
-            from __PACKAGE_NAME__.domain.entities.user import User
-            from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
-            from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository
-
-
-            class AuthService:
-                def __init__(
-                    self,
-                    user_repository: UserRepository,
-                    refresh_token_session_repository: RefreshTokenSessionRepository,
-                    jwt_manager: JWTManager,
-                    password_hasher: PasswordHasher,
-                ):
-                    self.user_repository = user_repository
-                    self.refresh_token_session_repository = refresh_token_session_repository
-                    self.jwt_manager = jwt_manager
-                    self.password_hasher = password_hasher
-
-                async def register_user(self, payload: RegisterUserDTO) -> AuthUserDTO:
-                    existing = await self.user_repository.get_by_email(payload.email)
-                    if existing is not None:
-                        raise ValueError("A user with this email already exists")
-                    user = User(
-                        id=str(uuid4()),
-                        email=str(payload.email).lower(),
-                        full_name=payload.full_name,
-                        password_hash=self.password_hasher.hash_password(payload.password),
-                        roles=["user"],
-                        is_active=True,
-                    )
-                    return self._to_user_dto(await self.user_repository.add(user))
-
-                async def login(self, payload: LoginRequestDTO) -> AuthTokenResponseDTO | None:
-                    user = await self.user_repository.get_by_email(payload.email)
-                    if user is None or not user.is_active:
-                        return None
-                    if not self.password_hasher.verify_password(payload.password, user.password_hash):
-                        return None
-                    user.last_login_at = datetime.utcnow()
-                    user = await self.user_repository.update(user)
-                    return await self._build_token_response(user)
-
-                async def refresh_tokens(self, refresh_token: str) -> AuthTokenResponseDTO | None:
-                    try:
-                        payload = self.jwt_manager.verify_token(refresh_token, expected_type="refresh")
-                    except Exception:
-                        return None
-                    session = await self.refresh_token_session_repository.get_active(payload["jti"])
-                    if session is None or session.token_hash != self._hash_token(refresh_token):
-                        return None
-                    user = await self.user_repository.get_by_id(payload["sub"])
-                    if user is None or not user.is_active:
-                        return None
-                    await self.refresh_token_session_repository.revoke(payload["jti"])
-                    return await self._build_token_response(user)
-
-                async def get_current_user(self, access_token: str) -> AuthUserDTO | None:
-                    try:
-                        payload = self.jwt_manager.verify_token(access_token, expected_type="access")
-                    except Exception:
-                        return None
-                    user = await self.user_repository.get_by_id(payload["sub"])
-                    if user is None or not user.is_active:
-                        return None
-                    return self._to_user_dto(user)
-
-                async def logout(self, refresh_token: str) -> bool:
-                    try:
-                        payload = self.jwt_manager.verify_token(refresh_token, expected_type="refresh")
-                    except Exception:
-                        return False
-                    session = await self.refresh_token_session_repository.get_active(payload["jti"])
-                    if session is None or session.token_hash != self._hash_token(refresh_token):
-                        return False
-                    return await self.refresh_token_session_repository.revoke(payload["jti"])
-
-                async def _build_token_response(self, user: User) -> AuthTokenResponseDTO:
-                    token_pair = self.jwt_manager.create_token_pair(subject=user.id, username=user.email, roles=user.roles)
-                    refresh_payload = self.jwt_manager.verify_token(token_pair.refresh_token, expected_type="refresh")
-                    await self.refresh_token_session_repository.add(
-                        RefreshTokenSession(
-                            id=refresh_payload["jti"],
-                            user_id=user.id,
-                            token_hash=self._hash_token(token_pair.refresh_token),
-                            expires_at=datetime.fromtimestamp(refresh_payload["exp"], tz=timezone.utc).replace(tzinfo=None),
-                            created_at=datetime.utcnow(),
-                            revoked_at=None,
-                        )
-                    )
-                    return AuthTokenResponseDTO(
-                        access_token=token_pair.access_token,
-                        refresh_token=token_pair.refresh_token,
-                        token_type=token_pair.token_type,
-                        expires_in=token_pair.expires_in,
-                        refresh_expires_in=token_pair.refresh_expires_in,
-                        user=self._to_user_dto(user),
-                    )
-
-                def _hash_token(self, token: str) -> str:
-                    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-                def _to_user_dto(self, user: User) -> AuthUserDTO:
-                    return AuthUserDTO(
-                        id=user.id,
-                        email=user.email,
-                        full_name=user.full_name,
-                        roles=user.roles,
-                        is_active=user.is_active,
-                        created_at=user.created_at,
-                        last_login_at=user.last_login_at,
-                    )
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/database/models/__init__.py": dedent("""\
-            from __PACKAGE_NAME__.infrastructure.database.models.refresh_token_session_model import RefreshTokenSessionModel
-            from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
-            from __PACKAGE_NAME__.infrastructure.database.models.user_model import UserModel
-
-            __all__ = ["RefreshTokenSessionModel", "SampleItemModel", "UserModel"]
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/database/models/refresh_token_session_model.py": dedent("""\
-            from sqlalchemy import Column, DateTime, String
-
-            from __PACKAGE_NAME__.infrastructure.database.base import Base
-
-
-            class RefreshTokenSessionModel(Base):
-                __tablename__ = "refresh_token_sessions"
-
-                id = Column(String(64), primary_key=True)
-                user_id = Column(String(36), nullable=False, index=True)
-                token_hash = Column(String(128), nullable=False)
-                expires_at = Column(DateTime, nullable=False)
-                created_at = Column(DateTime, nullable=False)
-                revoked_at = Column(DateTime, nullable=True)
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_refresh_token_session_repository.py": dedent("""\
-            import json
-            from datetime import datetime
-
-            from __PACKAGE_NAME__.domain.entities.refresh_token_session import RefreshTokenSession
-            from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository
-            from __PACKAGE_NAME__.infrastructure.database.models.refresh_token_session_model import RefreshTokenSessionModel
-
-
-            class SQLAlchemyRefreshTokenSessionRepository(RefreshTokenSessionRepository):
-                def __init__(self, session_factory, redis_client=None, redis_prefix: str = "refresh_session:"):
-                    self.session_factory = session_factory
-                    self.redis_client = redis_client
-                    self.redis_prefix = redis_prefix
-
-                def set_redis_client(self, redis_client) -> None:
-                    self.redis_client = redis_client
-
-                async def add(self, session: RefreshTokenSession) -> RefreshTokenSession:
-                    with self.session_factory() as db:
-                        model = RefreshTokenSessionModel(
-                            id=session.id,
-                            user_id=session.user_id,
-                            token_hash=session.token_hash,
-                            expires_at=session.expires_at,
-                            created_at=session.created_at,
-                            revoked_at=session.revoked_at,
-                        )
-                        db.add(model)
-                        db.commit()
-                    await self._cache(session)
-                    return session
-
-                async def get_active(self, token_id: str) -> RefreshTokenSession | None:
-                    cached = await self._get_cached(token_id)
-                    if cached is not None:
-                        return cached
-                    with self.session_factory() as db:
-                        model = db.query(RefreshTokenSessionModel).filter_by(id=token_id).first()
-                        if model is None or model.revoked_at is not None or model.expires_at <= datetime.utcnow():
-                            return None
-                        session = self._to_domain(model)
-                    await self._cache(session)
-                    return session
-
-                async def revoke(self, token_id: str) -> bool:
-                    revoked = False
-                    with self.session_factory() as db:
-                        model = db.query(RefreshTokenSessionModel).filter_by(id=token_id).first()
-                        if model is not None and model.revoked_at is None:
-                            model.revoked_at = datetime.utcnow()
-                            db.commit()
-                            revoked = True
-                    await self._delete_cached(token_id)
-                    return revoked
-
-                async def _cache(self, session: RefreshTokenSession) -> None:
-                    if self.redis_client is None:
-                        return
-                    ttl = int((session.expires_at - datetime.utcnow()).total_seconds())
-                    if ttl <= 0:
-                        return
-                    payload = json.dumps(
-                        {
-                            "id": session.id,
-                            "user_id": session.user_id,
-                            "token_hash": session.token_hash,
-                            "expires_at": session.expires_at.isoformat(),
-                            "created_at": session.created_at.isoformat(),
-                            "revoked_at": session.revoked_at.isoformat() if session.revoked_at else None,
-                        }
-                    )
-                    await self.redis_client.setex(f"{self.redis_prefix}{session.id}", ttl, payload)
-
-                async def _get_cached(self, token_id: str) -> RefreshTokenSession | None:
-                    if self.redis_client is None:
-                        return None
-                    raw = await self.redis_client.get(f"{self.redis_prefix}{token_id}")
-                    if not raw:
-                        return None
-                    data = json.loads(raw)
-                    revoked_at = data["revoked_at"]
-                    if revoked_at is not None:
-                        return None
-                    return RefreshTokenSession(
-                        id=data["id"],
-                        user_id=data["user_id"],
-                        token_hash=data["token_hash"],
-                        expires_at=datetime.fromisoformat(data["expires_at"]),
-                        created_at=datetime.fromisoformat(data["created_at"]),
-                        revoked_at=datetime.fromisoformat(revoked_at) if revoked_at else None,
-                    )
-
-                async def _delete_cached(self, token_id: str) -> None:
-                    if self.redis_client is None:
-                        return
-                    await self.redis_client.delete(f"{self.redis_prefix}{token_id}")
-
-                def _to_domain(self, model: RefreshTokenSessionModel) -> RefreshTokenSession:
-                    return RefreshTokenSession(
-                        id=model.id,
-                        user_id=model.user_id,
-                        token_hash=model.token_hash,
-                        expires_at=model.expires_at,
-                        created_at=model.created_at,
-                        revoked_at=model.revoked_at,
-                    )
-        """),
-        "src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py": dedent("""\
-            from corewishlib.auth import JWTManager, PasswordHasher
-            from corewishlib.process import HealthTracker
-
-            from __PACKAGE_NAME__.application.services.auth_service import AuthService
-            from __PACKAGE_NAME__.application.services.sample_item_service import SampleItemService
-            from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal
-            from __PACKAGE_NAME__.infrastructure.integrations.consul_client import create_consul_service
-            from __PACKAGE_NAME__.infrastructure.integrations.minio_client import create_minio_service
-            from __PACKAGE_NAME__.infrastructure.integrations.rabbitmq_client import create_rabbitmq_publisher
-            from __PACKAGE_NAME__.infrastructure.integrations.redis_client import create_redis_client
-            from __PACKAGE_NAME__.infrastructure.integrations.vectordb_client import create_vector_db_service
-            from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_refresh_token_session_repository import SQLAlchemyRefreshTokenSessionRepository
-            from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_sample_item_repository import SQLAlchemySampleItemRepository
-            from __PACKAGE_NAME__.infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository
-
-
-            class ServiceContainer:
-                def __init__(self, settings):
-                    self.settings = settings
-                    self.health_tracker = HealthTracker()
-                    self.jwt_manager = JWTManager(
-                        secret_key=settings.AUTH_JWT_SECRET_KEY,
-                        algorithm=settings.AUTH_JWT_ALGORITHM,
-                        issuer=settings.AUTH_JWT_ISSUER,
-                        audience=settings.AUTH_JWT_AUDIENCE,
-                        access_token_expire_minutes=settings.AUTH_ACCESS_TOKEN_EXPIRE_MINUTES,
-                        refresh_token_expire_days=settings.AUTH_REFRESH_TOKEN_EXPIRE_DAYS,
-                    )
-                    self.password_hasher = PasswordHasher()
-                    self.user_repository = SQLAlchemyUserRepository(SessionLocal)
-                    self.refresh_token_session_repository = SQLAlchemyRefreshTokenSessionRepository(
-                        SessionLocal,
-                        redis_client=None,
-                        redis_prefix=settings.REDIS_REFRESH_SESSION_PREFIX,
-                    )
-                    self.sample_item_repository = SQLAlchemySampleItemRepository(SessionLocal)
-                    self.auth_service = AuthService(
-                        user_repository=self.user_repository,
-                        refresh_token_session_repository=self.refresh_token_session_repository,
-                        jwt_manager=self.jwt_manager,
-                        password_hasher=self.password_hasher,
-                    )
-                    self.sample_item_service = SampleItemService(self.sample_item_repository)
-                    self.redis_client = None
-                    self.rabbitmq_publisher = None
-                    self.minio_service = None
-                    self.vector_db_service = None
-                    self.consul_service = None
-
-                async def startup(self):
-                    self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, create_redis_client(self.settings))
-                    self.refresh_token_session_repository.set_redis_client(self.redis_client)
-                    self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, create_minio_service(self.settings))
-                    self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, create_vector_db_service(self.settings))
-                    self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, create_consul_service(self.settings))
-                    self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, create_rabbitmq_publisher(self.settings))
-
-                async def shutdown(self):
-                    if self.vector_db_service is not None:
-                        await self.vector_db_service.close()
-                    if self.rabbitmq_publisher is not None:
-                        self.rabbitmq_publisher.close()
-                    if self.minio_service is not None:
-                        self.minio_service.close()
-
-                async def _track_async(self, component: str, enabled: bool, awaitable):
-                    if not enabled:
-                        return None
-                    self.health_tracker.set_initializing(component)
-                    try:
-                        result = await awaitable
-                        if result is None:
-                            self.health_tracker.set_unhealthy(component, "enabled but not configured")
-                        else:
-                            self.health_tracker.set_healthy(component)
-                        return result
-                    except Exception as exc:
-                        self.health_tracker.set_unhealthy(component, str(exc))
-                        return None
-
-                def integration_summary(self) -> dict:
-                    return {
-                        "database": True,
-                        "refresh_session_store": True,
-                        "redis": self.redis_client is not None,
-                        "rabbitmq": self.rabbitmq_publisher is not None,
-                        "minio": self.minio_service is not None,
-                        "vector_db": self.vector_db_service is not None,
-                        "consul": self.consul_service is not None,
-                    }
-        """),
-    })
-
-    if include_docker:
-        templates.update({
-            ".dockerignore": dedent("""\
-                .git
-                .venv
-                __pycache__
-                *.pyc
-                *.db
-                *.sqlite3
-                logs
-                downloads
-                .mypy_cache
-                .pytest_cache
-                .ruff_cache
-            """),
-            "Dockerfile": dedent("""\
-                FROM python:3.11-slim
-
-                WORKDIR /app
-
-                COPY pyproject.toml README.md ./
-                COPY src ./src
-                COPY alembic.ini ./
-                COPY alembic ./alembic
-                COPY scripts ./scripts
-                COPY main.py ./
-
-                RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -e .
-
-                EXPOSE 8000
-
-                CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
-            """),
-            "docker-compose.yml": dedent("""\
-                services:
-                  api:
-                    build:
-                      context: .
-                    ports:
-                      - "8000:8000"
-                    env_file:
-                      - .env
-                    volumes:
-                      - ./:/app
-                    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-            """),
-        })
-
-    if include_devcontainer:
-        templates.update({
-            ".devcontainer/devcontainer.json": dedent("""\
-                {
-                  "name": "__SERVICE_NAME__",
-                  "build": {
-                    "dockerfile": "Dockerfile",
-                    "context": ".."
-                  },
-                  "workspaceFolder": "/workspace",
-                  "remoteUser": "vscode",
-                  "forwardPorts": [8000],
-                  "postCreateCommand": "pip install -e .",
-                  "customizations": {
-                    "vscode": {
-                      "extensions": [
-                        "ms-python.python",
-                        "ms-python.vscode-pylance"
-                      ]
-                    }
-                  }
-                }
-            """),
-            ".devcontainer/Dockerfile": dedent("""\
-                FROM mcr.microsoft.com/devcontainers/python:1-3.11-bullseye
-
-                WORKDIR /workspace
-            """),
-        })
-
-    _apply_feature_flags(
-        templates,
-        include_persistence=include_persistence,
-        include_auth=include_auth,
-        include_docker=include_docker,
-        include_redis=include_redis,
-        include_rabbitmq=include_rabbitmq,
-        include_minio=include_minio,
-        include_vectordb=include_vectordb,
-        include_consul=include_consul,
-        include_opensearch=include_opensearch,
-        include_tracing=include_tracing,
+        ''')
+        + upgrade_body
+        + "\n\n\ndef downgrade() -> None:\n"
+        + downgrade_body
+        + "\n"
     )
 
-    templates.pop("src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_token_blocklist.py", None)
+
+_ALEMBIC_INI = dedent('''\
+    [alembic]
+    script_location = alembic
+    # The URL below is a fallback; env.py overrides it with settings.DATABASE_URL.
+    sqlalchemy.url = sqlite:///./__PACKAGE_NAME__.db
+
+    [loggers]
+    keys = root,sqlalchemy,alembic
+
+    [handlers]
+    keys = console
+
+    [formatters]
+    keys = generic
+
+    [logger_root]
+    level = WARN
+    handlers = console
+
+    [logger_sqlalchemy]
+    level = WARN
+    handlers =
+    qualname = sqlalchemy.engine
+
+    [logger_alembic]
+    level = INFO
+    handlers = console
+    qualname = alembic
+
+    [handler_console]
+    class = StreamHandler
+    args = (sys.stderr,)
+    level = NOTSET
+    formatter = generic
+
+    [formatter_generic]
+    format = %(levelname)-5.5s [%(name)s] %(message)s
+''')
+
+
+_ALEMBIC_SCRIPT_MAKO = dedent('''\
+    """${message}
+
+    Revision ID: ${up_revision}
+    Revises: ${down_revision | comma,n}
+    Create Date: ${create_date}
+    """
+    from alembic import op
+    import sqlalchemy as sa
+    ${imports if imports else ""}
+
+
+    revision = ${repr(up_revision)}
+    down_revision = ${repr(down_revision)}
+    branch_labels = ${repr(branch_labels)}
+    depends_on = ${repr(depends_on)}
+
+
+    def upgrade() -> None:
+        ${upgrades if upgrades else "pass"}
+
+
+    def downgrade() -> None:
+        ${downgrades if downgrades else "pass"}
+''')
+
+
+_MANAGE_DB_SCRIPT = dedent('''\
+    """Database management CLI: migrations and seeding.
+
+    Usage:
+        python scripts/manage_db.py upgrade                 # apply all migrations
+        python scripts/manage_db.py downgrade               # revert one revision
+        python scripts/manage_db.py revision "add_orders"   # autogenerate a migration
+        python scripts/manage_db.py seed [--name users]     # run (selected) seeders
+    """
+
+    import argparse
+    import sys
+    from pathlib import Path
+
+    # Make the src/ layout importable when running without an installed package.
+    project_root = Path(__file__).resolve().parent.parent
+    src_path = project_root / "src"
+    if str(src_path) not in sys.path:
+        sys.path.insert(0, str(src_path))
+
+    from corewishlib.database import (
+        MigrationConfig,
+        SeederRegistry,
+        create_migration,
+        downgrade_database,
+        upgrade_database,
+    )
+
+    from __PACKAGE_NAME__.infrastructure.config.settings import settings
+    from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal
+    from __PACKAGE_NAME__.infrastructure.seeding.seeders import register_seeders
+
+
+    def build_parser() -> argparse.ArgumentParser:
+        parser = argparse.ArgumentParser(description="Manage database migrations and seeders.")
+        subparsers = parser.add_subparsers(dest="command", required=True)
+        upgrade_parser = subparsers.add_parser("upgrade", help="Apply migrations up to a revision.")
+        upgrade_parser.add_argument("--revision", default="head")
+        downgrade_parser = subparsers.add_parser("downgrade", help="Revert migrations down to a revision.")
+        downgrade_parser.add_argument("--revision", default="-1")
+        revision_parser = subparsers.add_parser("revision", help="Autogenerate a new migration.")
+        revision_parser.add_argument("message")
+        seed_parser = subparsers.add_parser("seed", help="Run registered seeders.")
+        seed_parser.add_argument("--name", action="append", dest="names", help="Run only the named seeder(s).")
+        return parser
+
+
+    def main(argv=None) -> int:
+        parser = build_parser()
+        args = parser.parse_args(argv)
+        migration_config = MigrationConfig(
+            config_path=str(project_root / "alembic.ini"),
+            script_location=str(project_root / "alembic"),
+            db_url=settings.DATABASE_URL,
+        )
+
+        if args.command == "upgrade":
+            upgrade_database(migration_config, revision=args.revision)
+            print("Database upgraded")
+            return 0
+        if args.command == "downgrade":
+            downgrade_database(migration_config, revision=args.revision)
+            print("Database downgraded")
+            return 0
+        if args.command == "revision":
+            create_migration(migration_config, message=args.message, autogenerate=True)
+            print("Migration created")
+            return 0
+        if args.command == "seed":
+            registry = SeederRegistry()
+            register_seeders(registry)
+            with SessionLocal() as session:
+                registry.run(session, names=args.names, settings=settings)
+                session.commit()
+            print("Seeders completed")
+            return 0
+
+        parser.error(f"Unsupported command: {args.command}")
+        return 1
+
+
+    if __name__ == "__main__":
+        raise SystemExit(main())
+''')
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def _render_conftest(include_persistence: bool) -> str:
+    """Pytest fixtures: isolated client, throwaway DB, integrations forced off."""
+    if include_persistence:
+        return dedent('''\
+            """Shared pytest fixtures.
+
+            Environment overrides happen *before* application modules are imported,
+            so the test run uses a throwaway SQLite database and never touches
+            real infrastructure.
+            """
+
+            import os
+            import sys
+            from pathlib import Path
+
+            # Make the src/ layout importable when tests run without an installed package.
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+            # Point the app at a throwaway SQLite database for the whole test session.
+            TEST_DB_PATH = Path(__file__).resolve().parent / "test_database.db"
+            os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
+
+            # Force optional integrations off so tests never reach real infrastructure.
+            for _flag in (
+                "ENABLE_REDIS", "ENABLE_RABBITMQ", "ENABLE_MINIO", "ENABLE_VECTOR_DB",
+                "ENABLE_CONSUL", "ENABLE_OPENSEARCH", "ENABLE_TRACING",
+            ):
+                os.environ[_flag] = "false"
+
+            import pytest
+            from fastapi.testclient import TestClient
+
+            from __PACKAGE_NAME__.api.app import create_app
+            from __PACKAGE_NAME__.infrastructure.database import models  # noqa: F401  (registers all tables)
+            from __PACKAGE_NAME__.infrastructure.database.base import Base
+            from __PACKAGE_NAME__.infrastructure.database.session import engine
+
+
+            @pytest.fixture(scope="session")
+            def client():
+                """HTTP client with the app lifespan (startup/shutdown) running."""
+                Base.metadata.create_all(bind=engine)
+                try:
+                    with TestClient(create_app()) as test_client:
+                        yield test_client
+                finally:
+                    Base.metadata.drop_all(bind=engine)
+                    engine.dispose()
+                    TEST_DB_PATH.unlink(missing_ok=True)
+        ''')
+    return dedent('''\
+        """Shared pytest fixtures.
+
+        Environment overrides happen *before* application modules are imported,
+        so tests never reach real infrastructure.
+        """
+
+        import os
+        import sys
+        from pathlib import Path
+
+        # Make the src/ layout importable when tests run without an installed package.
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+        # Force optional integrations off so tests never reach real infrastructure.
+        for _flag in (
+            "ENABLE_REDIS", "ENABLE_RABBITMQ", "ENABLE_MINIO", "ENABLE_VECTOR_DB",
+            "ENABLE_CONSUL", "ENABLE_OPENSEARCH", "ENABLE_TRACING",
+        ):
+            os.environ[_flag] = "false"
+
+        import pytest
+        from fastapi.testclient import TestClient
+
+        from __PACKAGE_NAME__.api.app import create_app
+
+
+        @pytest.fixture(scope="session")
+        def client():
+            """HTTP client with the app lifespan (startup/shutdown) running."""
+            with TestClient(create_app()) as test_client:
+                yield test_client
+    ''')
+
+
+_TEST_SYSTEM = dedent('''\
+    """Smoke tests for the built-in health and system endpoints."""
+
+
+    def test_health_endpoint(client):
+        response = client.get("/health")
+        assert response.status_code == 200
+
+
+    def test_system_info(client):
+        response = client.get("/api/v1/system/info")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["success"] is True
+        assert "integrations" in body["data"]
+''')
+
+
+_TEST_AUTH = dedent('''\
+    """End-to-end test of the register -> login -> me auth flow."""
+
+
+    def test_register_login_me(client):
+        credentials = {
+            "email": "tester@example.com",
+            "password": "Sup3rSecret!",
+            "full_name": "Test User",
+        }
+
+        register = client.post("/api/v1/auth/register", json=credentials)
+        assert register.status_code == 200
+
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": credentials["email"], "password": credentials["password"]},
+        )
+        assert login.status_code == 200
+        tokens = login.json()["data"]
+        assert tokens["access_token"]
+        assert tokens["refresh_token"]
+
+        me = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        assert me.status_code == 200
+        assert me.json()["data"]["email"] == credentials["email"]
+
+
+    def test_login_rejects_wrong_password(client):
+        credentials = {
+            "email": "wrongpass@example.com",
+            "password": "Sup3rSecret!",
+            "full_name": "Wrong Pass",
+        }
+        client.post("/api/v1/auth/register", json=credentials)
+
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": credentials["email"], "password": "not-the-password"},
+        )
+        assert login.status_code == 401
+''')
+
+
+def _render_test_sample_items(include_auth: bool) -> str:
+    """Sample-items tests; the auth variant also checks authentication and role guards."""
+    if include_auth:
+        return dedent('''\
+            """Tests for the sample-items endpoints (authentication + role checks)."""
+
+
+            def _auth_headers(client) -> dict:
+                """Register (idempotent) and log in a regular user, returning Bearer headers."""
+                credentials = {
+                    "email": "items@example.com",
+                    "password": "Sup3rSecret!",
+                    "full_name": "Items Tester",
+                }
+                client.post("/api/v1/auth/register", json=credentials)
+                login = client.post(
+                    "/api/v1/auth/login",
+                    json={"email": credentials["email"], "password": credentials["password"]},
+                )
+                token = login.json()["data"]["access_token"]
+                return {"Authorization": f"Bearer {token}"}
+
+
+            def test_list_requires_authentication(client):
+                response = client.get("/api/v1/sample-items")
+                assert response.status_code == 401
+
+
+            def test_list_sample_items(client):
+                response = client.get("/api/v1/sample-items", headers=_auth_headers(client))
+                assert response.status_code == 200
+                body = response.json()
+                assert body["success"] is True
+                assert "items" in body["data"]
+
+
+            def test_create_requires_privileged_role(client):
+                # Registered users get the plain "user" role; POST needs admin/editor.
+                response = client.post(
+                    "/api/v1/sample-items",
+                    json={"name": "Forbidden Item", "description": "", "tags": []},
+                    headers=_auth_headers(client),
+                )
+                assert response.status_code == 403
+        ''')
+    return dedent('''\
+        """Tests for the sample-items endpoints (full CRUD flow)."""
+
+
+        def test_full_crud_flow(client):
+            # Create
+            created = client.post(
+                "/api/v1/sample-items",
+                json={"name": "First Item", "description": "demo", "tags": ["demo"]},
+            )
+            assert created.status_code == 200
+            item_id = created.json()["data"]["id"]
+
+            # List contains it
+            listed = client.get("/api/v1/sample-items")
+            assert listed.status_code == 200
+            ids = [item["id"] for item in listed.json()["data"]["items"]]
+            assert item_id in ids
+
+            # Update
+            updated = client.put(
+                f"/api/v1/sample-items/{item_id}",
+                json={"name": "Renamed Item", "description": "changed", "tags": ["edited"]},
+            )
+            assert updated.status_code == 200
+            assert updated.json()["data"]["name"] == "Renamed Item"
+
+            # Delete, then it is gone
+            deleted = client.delete(f"/api/v1/sample-items/{item_id}")
+            assert deleted.status_code == 200
+            assert client.get(f"/api/v1/sample-items/{item_id}").status_code == 404
+
+
+        def test_get_missing_item_returns_404(client):
+            response = client.get("/api/v1/sample-items/does-not-exist")
+            assert response.status_code == 404
+    ''')
+
+
+# ---------------------------------------------------------------------------
+# Root files, Docker, devcontainer
+# ---------------------------------------------------------------------------
+
+_GITIGNORE = dedent('''\
+    .venv/
+    __pycache__/
+    *.pyc
+    .pytest_cache/
+    .mypy_cache/
+    .ruff_cache/
+    .coverage
+    htmlcov/
+    .env
+    dist/
+    build/
+    logs/
+    downloads/
+    *.db
+    *.sqlite3
+''')
+
+
+_MAIN_PY = dedent('''\
+    """Uvicorn entry point.
+
+    Run locally with:  uvicorn main:app --reload
+    """
+
+    import sys
+    from pathlib import Path
+
+    # Make the src/ layout importable when running without an installed package.
+    project_root = Path(__file__).parent
+    src_path = project_root / "src"
+    if str(src_path) not in sys.path:
+        sys.path.insert(0, str(src_path))
+
+    from __PACKAGE_NAME__.api.app import create_app
+    from __PACKAGE_NAME__.infrastructure.config.settings import settings
+
+    app = create_app()
+
+
+    if __name__ == "__main__":
+        import uvicorn
+
+        uvicorn.run(
+            "main:app",
+            host=settings.HOST,
+            port=settings.PORT,
+            reload=settings.DEBUG,
+            log_level=settings.LOG_LEVEL.lower(),
+        )
+''')
+
+
+def _render_dockerfile(include_persistence: bool) -> str:
+    """Slim production image; local development uses compose or uvicorn --reload."""
+    copy_lines = [
+        "COPY pyproject.toml README.md ./",
+        "COPY src ./src",
+    ]
+    if include_persistence:
+        copy_lines += [
+            "COPY alembic.ini ./",
+            "COPY alembic ./alembic",
+            "COPY scripts ./scripts",
+        ]
+    copy_lines.append("COPY main.py ./")
+    copy_block = "\n".join(copy_lines)
+    return dedent(f"""\
+        FROM python:3.12-slim
+
+        # Keep containers predictable: no .pyc files, unbuffered logs.
+        ENV PYTHONDONTWRITEBYTECODE=1 \\
+            PYTHONUNBUFFERED=1
+
+        WORKDIR /app
+
+        # Copy only what the service needs at runtime.
+        {copy_block}
+
+        RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir .
+
+        EXPOSE 8000
+
+        CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+    """)
+
+
+_DOCKERIGNORE = dedent('''\
+    .git
+    .venv
+    __pycache__
+    *.pyc
+    *.db
+    *.sqlite3
+    logs
+    downloads
+    .mypy_cache
+    .pytest_cache
+    .ruff_cache
+    .coverage
+    htmlcov
+''')
+
+
+_DOCKER_COMPOSE = dedent('''\
+    services:
+      api:
+        build:
+          context: .
+        ports:
+          - "8000:8000"
+        env_file:
+          - .env
+        # Mount the workspace for live-reload during development.
+        volumes:
+          - ./:/app
+        command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+''')
+
+
+_DEVCONTAINER_JSON = dedent('''\
+    {
+      "name": "__SERVICE_NAME__",
+      "build": {
+        "dockerfile": "Dockerfile",
+        "context": ".."
+      },
+      "workspaceFolder": "/workspace",
+      "remoteUser": "vscode",
+      "forwardPorts": [8000],
+      "postCreateCommand": "pip install -e .[dev]",
+      "customizations": {
+        "vscode": {
+          "extensions": [
+            "ms-python.python",
+            "ms-python.vscode-pylance",
+            "charliermarsh.ruff"
+          ]
+        }
+      }
+    }
+''')
+
+
+_DEVCONTAINER_DOCKERFILE = dedent('''\
+    FROM mcr.microsoft.com/devcontainers/python:1-3.12-bookworm
+
+    WORKDIR /workspace
+''')
+
+
+# ---------------------------------------------------------------------------
+# Assembly
+# ---------------------------------------------------------------------------
+
+def get_templates(
+    include_docker: bool = False,
+    include_devcontainer: bool = False,
+    include_persistence: bool = True,
+    include_auth: bool = True,
+    include_redis: bool = True,
+    include_rabbitmq: bool = True,
+    include_minio: bool = True,
+    include_vectordb: bool = True,
+    include_consul: bool = True,
+    include_opensearch: bool = True,
+    include_tracing: bool = True,
+) -> dict:
+    """Build the {relative_path: file_content} mapping for the selected features."""
+    templates: dict = {}
+
+    # --- Root files -------------------------------------------------------
+    templates[".gitignore"] = _GITIGNORE
+    templates[".env.example"] = _render_env_example(
+        include_persistence, include_auth, include_redis, include_rabbitmq,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+    )
+    templates["README.md"] = _render_readme(
+        include_persistence, include_auth, include_redis, include_rabbitmq,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+        include_docker, include_devcontainer,
+    )
+    templates["pyproject.toml"] = _render_pyproject(
+        include_persistence, include_auth, include_redis, include_rabbitmq,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+    )
+    templates["main.py"] = _MAIN_PY
+
+    # --- Package skeleton (one docstring-only __init__ per layer) ----------
+    templates.update({
+        "src/__PACKAGE_NAME__/__init__.py": '"""__SERVICE_NAME__ package."""\n',
+        "src/__PACKAGE_NAME__/api/__init__.py": '"""API layer: FastAPI app, routes, dependencies, websockets."""\n',
+        "src/__PACKAGE_NAME__/api/routes/__init__.py": '"""HTTP route modules (auto-registered)."""\n',
+        "src/__PACKAGE_NAME__/api/websockets/__init__.py": '"""Websocket modules (auto-registered)."""\n',
+        "src/__PACKAGE_NAME__/api/dependencies/__init__.py": '"""FastAPI dependencies (auth, authorization)."""\n',
+        "src/__PACKAGE_NAME__/application/__init__.py": '"""Application layer: one folder per entity, CQRS inside (commands/ + queries/)."""\n',
+        "src/__PACKAGE_NAME__/application/common/__init__.py": '"""Cross-feature application code (service ports/interfaces)."""\n',
+        "src/__PACKAGE_NAME__/application/sample_item/__init__.py": '"""SampleItem feature slice: DTOs plus its commands and queries."""\n',
+        "src/__PACKAGE_NAME__/application/sample_item/commands/__init__.py": '"""SampleItem commands (write side)."""\n',
+        "src/__PACKAGE_NAME__/application/sample_item/queries/__init__.py": '"""SampleItem queries (read side)."""\n',
+        "src/__PACKAGE_NAME__/domain/__init__.py": '"""Domain layer: entities and repository contracts (framework-free)."""\n',
+        "src/__PACKAGE_NAME__/domain/entities/__init__.py": '"""Domain entities."""\n',
+        "src/__PACKAGE_NAME__/domain/repositories/__init__.py": '"""Repository contracts implemented by infrastructure."""\n',
+        "src/__PACKAGE_NAME__/infrastructure/__init__.py": '"""Infrastructure layer: config, database, logging, integrations."""\n',
+        "src/__PACKAGE_NAME__/infrastructure/bootstrap/__init__.py": '"""Service container bootstrap."""\n',
+        "src/__PACKAGE_NAME__/infrastructure/config/__init__.py": '"""Application settings."""\n',
+        "src/__PACKAGE_NAME__/infrastructure/logging/__init__.py": '"""Logging setup."""\n',
+        "src/__PACKAGE_NAME__/infrastructure/repositories/__init__.py": '"""Repository implementations."""\n',
+    })
+
+    # --- API layer ----------------------------------------------------------
+    templates["src/__PACKAGE_NAME__/api/app.py"] = _render_app_py(include_tracing)
+    templates["src/__PACKAGE_NAME__/api/routes/sample_items.py"] = _render_sample_items_route(include_auth)
+    templates["src/__PACKAGE_NAME__/api/routes/system.py"] = _render_system_route(include_auth)
+    templates["src/__PACKAGE_NAME__/api/websockets/notifications.py"] = _WEBSOCKET_NOTIFICATIONS
+
+    # --- Application + domain layers (CQRS: one file per use case) ---------
+    templates["src/__PACKAGE_NAME__/application/common/interfaces.py"] = _APPLICATION_INTERFACES
+    templates["src/__PACKAGE_NAME__/application/sample_item/dto.py"] = _SAMPLE_ITEM_DTO
+    templates["src/__PACKAGE_NAME__/application/sample_item/commands/create_sample_item.py"] = _CREATE_SAMPLE_ITEM_COMMAND
+    templates["src/__PACKAGE_NAME__/application/sample_item/commands/update_sample_item.py"] = _UPDATE_SAMPLE_ITEM_COMMAND
+    templates["src/__PACKAGE_NAME__/application/sample_item/commands/delete_sample_item.py"] = _DELETE_SAMPLE_ITEM_COMMAND
+    templates["src/__PACKAGE_NAME__/application/sample_item/queries/get_sample_item.py"] = _GET_SAMPLE_ITEM_QUERY
+    templates["src/__PACKAGE_NAME__/application/sample_item/queries/list_sample_items.py"] = _LIST_SAMPLE_ITEMS_QUERY
+    templates["src/__PACKAGE_NAME__/domain/entities/sample_item.py"] = _SAMPLE_ITEM_ENTITY
+    templates["src/__PACKAGE_NAME__/domain/repositories/sample_item_repository.py"] = _SAMPLE_ITEM_REPOSITORY_CONTRACT
+
+    # --- Infrastructure: config, logging, container ------------------------
+    templates["src/__PACKAGE_NAME__/infrastructure/config/settings.py"] = _render_settings(
+        include_persistence, include_auth, include_redis, include_rabbitmq,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+    )
+    templates["src/__PACKAGE_NAME__/infrastructure/logging/setup.py"] = _render_logging_setup(include_opensearch)
+    templates["src/__PACKAGE_NAME__/infrastructure/services/__init__.py"] = (
+        '"""Concrete implementations (adapters) of the application service ports."""\n'
+    )
+    templates["src/__PACKAGE_NAME__/infrastructure/services/console_email_sender.py"] = _CONSOLE_EMAIL_SENDER
+    templates["src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py"] = _render_container(
+        include_persistence, include_auth, include_redis, include_rabbitmq,
+        include_minio, include_vectordb, include_consul,
+    )
+
+    # --- Tests --------------------------------------------------------------
+    templates["tests/conftest.py"] = _render_conftest(include_persistence)
+    templates["tests/test_system.py"] = _TEST_SYSTEM
+    templates["tests/test_sample_items.py"] = _render_test_sample_items(include_auth)
+
+    # --- Auth feature slice ---------------------------------------------------
+    if include_auth:
+        templates.update({
+            "src/__PACKAGE_NAME__/api/dependencies/auth.py": _AUTH_DEPENDENCY,
+            "src/__PACKAGE_NAME__/api/dependencies/authorization.py": _AUTHORIZATION_HELPERS,
+            "src/__PACKAGE_NAME__/api/routes/auth.py": _AUTH_ROUTES,
+            "src/__PACKAGE_NAME__/application/user/dto.py": _AUTH_DTO,
+            "src/__PACKAGE_NAME__/application/user/commands/register_user.py": _REGISTER_USER_COMMAND,
+            "src/__PACKAGE_NAME__/application/user/commands/login.py": _LOGIN_COMMAND,
+            "src/__PACKAGE_NAME__/application/user/commands/refresh_tokens.py": _REFRESH_TOKENS_COMMAND,
+            "src/__PACKAGE_NAME__/application/user/commands/logout.py": _LOGOUT_COMMAND,
+            "src/__PACKAGE_NAME__/application/user/queries/get_current_user.py": _GET_CURRENT_USER_QUERY,
+            "src/__PACKAGE_NAME__/application/user/__init__.py": '"""User feature slice: DTOs, token issuance, and its commands and queries."""\n',
+            "src/__PACKAGE_NAME__/application/user/commands/__init__.py": '"""User commands (write side)."""\n',
+            "src/__PACKAGE_NAME__/application/user/queries/__init__.py": '"""User queries (read side)."""\n',
+            "src/__PACKAGE_NAME__/application/user/token_issuer.py": _TOKEN_ISSUER,
+            "src/__PACKAGE_NAME__/domain/entities/user.py": _USER_ENTITY,
+            "src/__PACKAGE_NAME__/domain/entities/refresh_token_session.py": _REFRESH_SESSION_ENTITY,
+            "src/__PACKAGE_NAME__/domain/repositories/user_repository.py": _USER_REPOSITORY_CONTRACT,
+            "src/__PACKAGE_NAME__/domain/repositories/refresh_token_session_repository.py": _REFRESH_SESSION_REPOSITORY_CONTRACT,
+            "tests/test_auth.py": _TEST_AUTH,
+        })
+
+    # --- Persistence (database, migrations, seeding) ---------------------------
+    if include_persistence:
+        templates.update({
+            "alembic.ini": _ALEMBIC_INI,
+            "alembic/script.py.mako": _ALEMBIC_SCRIPT_MAKO,
+            "alembic/env.py": _render_alembic_env(include_auth),
+            "alembic/versions/README.md": "Place Alembic migration files in this directory.\n",
+            "alembic/versions/0001_initial_schema.py": _render_initial_migration(include_auth),
+            "scripts/manage_db.py": _MANAGE_DB_SCRIPT,
+            "src/__PACKAGE_NAME__/infrastructure/database/__init__.py": '"""Database infrastructure (engine, base, models)."""\n',
+            "src/__PACKAGE_NAME__/infrastructure/database/base.py": _DATABASE_BASE,
+            "src/__PACKAGE_NAME__/infrastructure/database/session.py": _DATABASE_SESSION,
+            "src/__PACKAGE_NAME__/infrastructure/database/models/__init__.py": _render_models_init(include_auth),
+            "src/__PACKAGE_NAME__/infrastructure/database/models/sample_item_model.py": _SAMPLE_ITEM_MODEL,
+            "src/__PACKAGE_NAME__/infrastructure/seeding/__init__.py": '"""Database seeders."""\n',
+            "src/__PACKAGE_NAME__/infrastructure/seeding/seeders.py": _render_seeders(include_auth),
+            "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_sample_item_repository.py": _SQLALCHEMY_SAMPLE_ITEM_REPOSITORY,
+        })
+        if include_auth:
+            templates.update({
+                "src/__PACKAGE_NAME__/infrastructure/database/models/user_model.py": _USER_MODEL,
+                "src/__PACKAGE_NAME__/infrastructure/database/models/refresh_token_session_model.py": _REFRESH_SESSION_MODEL,
+                "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_user_repository.py": _SQLALCHEMY_USER_REPOSITORY,
+                "src/__PACKAGE_NAME__/infrastructure/repositories/sqlalchemy_refresh_token_session_repository.py": _SQLALCHEMY_REFRESH_SESSION_REPOSITORY,
+            })
+    else:
+        templates["src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_sample_item_repository.py"] = _IN_MEMORY_SAMPLE_ITEM_REPOSITORY
+        if include_auth:
+            templates.update({
+                "src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_user_repository.py": _IN_MEMORY_USER_REPOSITORY,
+                "src/__PACKAGE_NAME__/infrastructure/repositories/in_memory_refresh_token_session_repository.py": _IN_MEMORY_REFRESH_SESSION_REPOSITORY,
+            })
+
+    # --- Optional integrations --------------------------------------------------
+    integration_templates = {}
+    if include_redis:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/redis_client.py"] = _INTEGRATION_REDIS
+    if include_rabbitmq:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/rabbitmq_client.py"] = _INTEGRATION_RABBITMQ
+    if include_minio:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/minio_client.py"] = _INTEGRATION_MINIO
+    if include_vectordb:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/vectordb_client.py"] = _INTEGRATION_VECTORDB
+    if include_consul:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/consul_client.py"] = _INTEGRATION_CONSUL
+    if integration_templates:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/__init__.py"] = (
+            '"""External service integration bootstrap modules."""\n'
+        )
+    templates.update(integration_templates)
+
+    # --- Docker / devcontainer ----------------------------------------------------
+    if include_docker:
+        templates.update({
+            ".dockerignore": _DOCKERIGNORE,
+            "Dockerfile": _render_dockerfile(include_persistence),
+            "docker-compose.yml": _DOCKER_COMPOSE,
+        })
+    if include_devcontainer:
+        templates.update({
+            ".devcontainer/devcontainer.json": _DEVCONTAINER_JSON,
+            ".devcontainer/Dockerfile": _DEVCONTAINER_DOCKERFILE,
+        })
 
     return templates

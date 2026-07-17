@@ -474,7 +474,16 @@ def _render_readme(
     tree += [
         "├── tests/                   # API smoke tests (pytest)",
         "└── src/__PACKAGE_NAME__/",
-        "    ├── api/                 # FastAPI app factory, routes, dependencies, websockets",
+        "    ├── api/",
+        "    │   ├── routes/          # one folder per feature, ONE FILE PER ENDPOINT",
+        "    │   │   ├── sample_item/ #   create / update / delete / get / list",
+    ]
+    if include_auth:
+        tree.append("    │   │   ├── user/        #   register / login / refresh / logout / me")
+    tree += [
+        "    │   │   └── system/      #   service info" + (" / admin-only demo" if include_auth else ""),
+        "    │   ├── dependencies/    # auth + authorization guards",
+        "    │   └── websockets/      # websocket endpoints",
         "    ├── application/         # one folder per entity (feature slice)",
         "    │   ├── common/          # service ports (interfaces) — like .NET Application/Common/Interfaces",
         "    │   ├── sample_item/",
@@ -531,7 +540,8 @@ def _render_readme(
         "  `commands/` change state and `queries/` only read — one message class plus one",
         "  handler per use case. Depends only on `domain`.",
         "- `infrastructure`: implementations of the domain contracts (database, integrations, config, logging).",
-        "- `api`: HTTP layer — routes, dependencies, websockets. Builds command/query messages only.",
+        "- `api`: HTTP layer — one route file per endpoint, grouped in a folder per feature.",
+        "  Each file owns a single `APIRouter` + endpoint and only builds command/query messages.",
         "",
         "Every request follows the same path:",
         "",
@@ -564,7 +574,18 @@ def _render_readme(
         "```",
         "",
         "2. Register it in the container: `self.mediator.register(ArchiveSampleItemCommand, ArchiveSampleItemHandler(...))`",
-        "3. Send it from a route: `await request.app.state.container.mediator.send(ArchiveSampleItemCommand(item_id))`",
+        "3. Expose it: add ONE new file under `api/routes/<entity>/` (e.g. `archive_sample_item.py`) with its own",
+        "   `router` and single endpoint that sends the message — it is discovered and registered automatically:",
+        "",
+        "```python",
+        'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
+        "",
+        "",
+        '@router.post("/{item_id}/archive")',
+        "async def archive_sample_item(item_id: str, request: Request):",
+        "    await request.app.state.container.mediator.send(ArchiveSampleItemCommand(item_id=item_id))",
+        '    return success_response(message="Sample item archived")',
+        "```",
         "",
         "### Service ports (interfaces)",
         "",
@@ -811,189 +832,201 @@ def _render_app_py(include_tracing: bool) -> str:
     )
 
 
-def _render_sample_items_route(include_auth: bool) -> str:
-    """CRUD-ish demo route; protected with role checks when auth is enabled."""
+def _render_route_list_sample_items(include_auth: bool) -> str:
+    """GET /sample-items route file; guarded when auth is enabled."""
+    lines = [
+        '"""GET /sample-items - list all sample items."""',
+        "",
+        "from fastapi import APIRouter, Request",
+        "",
+        "from corewishlib.responses import success_response",
+        "",
+    ]
     if include_auth:
-        return dedent('''\
-            """Sample-items endpoints.
-
-            CQRS flow: the route builds a command/query message and sends it through
-            the mediator — it never talks to repositories or handlers directly.
-            `authorized(...)` guards endpoints; pass role names to restrict further.
-            """
-
-            from fastapi import APIRouter, HTTPException, Request
-
-            from corewishlib.responses import success_response
-
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorized
-            from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand
-            from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand
-            from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand
-            from __PACKAGE_NAME__.application.sample_item.dto import CreateSampleItemDTO, UpdateSampleItemDTO
-            from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemQuery
-            from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsQuery
-
-            router = APIRouter(prefix="/sample-items", tags=["sample-items"])
+        lines.append("from __PACKAGE_NAME__.api.dependencies.authorization import authorized")
+    lines += [
+        "from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsQuery",
+        "",
+        'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
+        "",
+        "",
+        '@router.get("", dependencies=[authorized()])' if include_auth else '@router.get("")',
+        "async def list_sample_items(request: Request):",
+        '    """List all sample items (CQRS: read side)."""',
+        "    items = await request.app.state.container.mediator.send(ListSampleItemsQuery())",
+        "    return success_response(",
+        '        message="Sample items retrieved successfully",',
+        '        data={"items": [item.model_dump() for item in items]},',
+        "    )",
+    ]
+    return "\n".join(lines) + "\n"
 
 
-            @router.get("", dependencies=[authorized()])
-            async def list_sample_items(request: Request):
-                """List all sample items (any authenticated user)."""
-                items = await request.app.state.container.mediator.send(ListSampleItemsQuery())
-                return success_response(
-                    message="Sample items retrieved successfully",
-                    data={"items": [item.model_dump() for item in items]},
-                )
-
-
-            @router.get("/{item_id}", dependencies=[authorized()])
-            async def get_sample_item(item_id: str, request: Request):
-                """Fetch a single sample item by id."""
-                item = await request.app.state.container.mediator.send(GetSampleItemQuery(item_id=item_id))
-                if item is None:
-                    raise HTTPException(status_code=404, detail="Sample item not found")
-                return success_response(message="Sample item retrieved successfully", data=item.model_dump())
-
-
-            @router.post("", dependencies=[authorized("admin", "editor")])
-            async def create_sample_item(payload: CreateSampleItemDTO, request: Request):
-                """Create a sample item (requires the admin or editor role)."""
-                command = CreateSampleItemCommand(name=payload.name, description=payload.description, tags=payload.tags)
-                item = await request.app.state.container.mediator.send(command)
-                return success_response(message="Sample item created successfully", data=item.model_dump())
-
-
-            @router.put("/{item_id}", dependencies=[authorized("admin", "editor")])
-            async def update_sample_item(item_id: str, payload: UpdateSampleItemDTO, request: Request):
-                """Update an existing sample item (requires the admin or editor role)."""
-                command = UpdateSampleItemCommand(item_id=item_id, name=payload.name, description=payload.description, tags=payload.tags)
-                item = await request.app.state.container.mediator.send(command)
-                if item is None:
-                    raise HTTPException(status_code=404, detail="Sample item not found")
-                return success_response(message="Sample item updated successfully", data=item.model_dump())
-
-
-            @router.delete("/{item_id}", dependencies=[authorized("admin")])
-            async def delete_sample_item(item_id: str, request: Request):
-                """Delete a sample item (requires the admin role)."""
-                deleted = await request.app.state.container.mediator.send(DeleteSampleItemCommand(item_id=item_id))
-                if not deleted:
-                    raise HTTPException(status_code=404, detail="Sample item not found")
-                return success_response(message="Sample item deleted successfully", data={"deleted": True})
-        ''')
-    return dedent('''\
-        """Sample-items endpoints.
-
-        CQRS flow: the route builds a command/query message and sends it through
-        the mediator — it never talks to repositories or handlers directly.
-        """
-
-        from fastapi import APIRouter, HTTPException, Request
-
-        from corewishlib.responses import success_response
-
-        from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand
-        from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand
-        from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand
-        from __PACKAGE_NAME__.application.sample_item.dto import CreateSampleItemDTO, UpdateSampleItemDTO
-        from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemQuery
-        from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsQuery
-
-        router = APIRouter(prefix="/sample-items", tags=["sample-items"])
-
-
-        @router.get("")
-        async def list_sample_items(request: Request):
-            """List all sample items."""
-            items = await request.app.state.container.mediator.send(ListSampleItemsQuery())
-            return success_response(
-                message="Sample items retrieved successfully",
-                data={"items": [item.model_dump() for item in items]},
-            )
-
-
-        @router.get("/{item_id}")
-        async def get_sample_item(item_id: str, request: Request):
-            """Fetch a single sample item by id."""
-            item = await request.app.state.container.mediator.send(GetSampleItemQuery(item_id=item_id))
-            if item is None:
-                raise HTTPException(status_code=404, detail="Sample item not found")
-            return success_response(message="Sample item retrieved successfully", data=item.model_dump())
-
-
-        @router.post("")
-        async def create_sample_item(payload: CreateSampleItemDTO, request: Request):
-            """Create a sample item."""
-            command = CreateSampleItemCommand(name=payload.name, description=payload.description, tags=payload.tags)
-            item = await request.app.state.container.mediator.send(command)
-            return success_response(message="Sample item created successfully", data=item.model_dump())
-
-
-        @router.put("/{item_id}")
-        async def update_sample_item(item_id: str, payload: UpdateSampleItemDTO, request: Request):
-            """Update an existing sample item."""
-            command = UpdateSampleItemCommand(item_id=item_id, name=payload.name, description=payload.description, tags=payload.tags)
-            item = await request.app.state.container.mediator.send(command)
-            if item is None:
-                raise HTTPException(status_code=404, detail="Sample item not found")
-            return success_response(message="Sample item updated successfully", data=item.model_dump())
-
-
-        @router.delete("/{item_id}")
-        async def delete_sample_item(item_id: str, request: Request):
-            """Delete a sample item."""
-            deleted = await request.app.state.container.mediator.send(DeleteSampleItemCommand(item_id=item_id))
-            if not deleted:
-                raise HTTPException(status_code=404, detail="Sample item not found")
-            return success_response(message="Sample item deleted successfully", data={"deleted": True})
-    ''')
-
-
-def _render_system_route(include_auth: bool) -> str:
-    """Service metadata endpoint; adds an admin-only demo route when auth is on."""
-    base = dedent('''\
-        """System endpoints: service metadata and integration health."""
-
-        from fastapi import APIRouter, Request
-
-        from corewishlib.responses import success_response
-    ''')
+def _render_route_get_sample_item(include_auth: bool) -> str:
+    """GET /sample-items/{item_id} route file."""
+    lines = [
+        '"""GET /sample-items/{item_id} - fetch a single sample item."""',
+        "",
+        "from fastapi import APIRouter, HTTPException, Request",
+        "",
+        "from corewishlib.responses import success_response",
+        "",
+    ]
     if include_auth:
-        base += dedent('''\
+        lines.append("from __PACKAGE_NAME__.api.dependencies.authorization import authorized")
+    lines += [
+        "from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemQuery",
+        "",
+        'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
+        "",
+        "",
+        '@router.get("/{item_id}", dependencies=[authorized()])' if include_auth else '@router.get("/{item_id}")',
+        "async def get_sample_item(item_id: str, request: Request):",
+        '    """Fetch a single sample item by id (CQRS: read side)."""',
+        "    item = await request.app.state.container.mediator.send(GetSampleItemQuery(item_id=item_id))",
+        "    if item is None:",
+        '        raise HTTPException(status_code=404, detail="Sample item not found")',
+        '    return success_response(message="Sample item retrieved successfully", data=item.model_dump())',
+    ]
+    return "\n".join(lines) + "\n"
 
-            from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
-        ''')
-    base += dedent('''\
 
-        router = APIRouter(prefix="/system", tags=["system"])
-
-
-        @router.get("/info")
-        async def get_system_info(request: Request):
-            """Report service name/version plus the health of optional integrations."""
-            container = request.app.state.container
-            return success_response(
-                message="System information retrieved successfully",
-                data={
-                    "service": container.settings.APP_NAME,
-                    "version": container.settings.APP_VERSION,
-                    "debug": container.settings.DEBUG,
-                    "integrations": container.integration_summary(),
-                    "health": container.health_tracker.summary(),
-                },
-            )
-    ''')
+def _render_route_create_sample_item(include_auth: bool) -> str:
+    """POST /sample-items route file; role-guarded when auth is enabled."""
+    role_note = " Requires the admin or editor role." if include_auth else ""
+    lines = [
+        '"""POST /sample-items - create a sample item."""',
+        "",
+        "from fastapi import APIRouter, Request",
+        "",
+        "from corewishlib.responses import success_response",
+        "",
+    ]
     if include_auth:
-        base += dedent('''\
+        lines.append("from __PACKAGE_NAME__.api.dependencies.authorization import authorized")
+    lines += [
+        "from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand",
+        "from __PACKAGE_NAME__.application.sample_item.dto import CreateSampleItemDTO",
+        "",
+        'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
+        "",
+        "",
+        '@router.post("", dependencies=[authorized("admin", "editor")])' if include_auth else '@router.post("")',
+        "async def create_sample_item(payload: CreateSampleItemDTO, request: Request):",
+        f'    """Create a sample item (CQRS: write side).{role_note}"""',
+        "    command = CreateSampleItemCommand(name=payload.name, description=payload.description, tags=payload.tags)",
+        "    item = await request.app.state.container.mediator.send(command)",
+        '    return success_response(message="Sample item created successfully", data=item.model_dump())',
+    ]
+    return "\n".join(lines) + "\n"
 
 
-            @authorize_route(router.get, "/admin-only", roles=("admin",))
-            async def admin_only():
-                """Example of attaching authorization directly on the route decorator."""
-                return success_response(message="Admin access granted", data={"authorized": True})
-        ''')
-    return base
+def _render_route_update_sample_item(include_auth: bool) -> str:
+    """PUT /sample-items/{item_id} route file; role-guarded when auth is enabled."""
+    role_note = " Requires the admin or editor role." if include_auth else ""
+    lines = [
+        '"""PUT /sample-items/{item_id} - update an existing sample item."""',
+        "",
+        "from fastapi import APIRouter, HTTPException, Request",
+        "",
+        "from corewishlib.responses import success_response",
+        "",
+    ]
+    if include_auth:
+        lines.append("from __PACKAGE_NAME__.api.dependencies.authorization import authorized")
+    lines += [
+        "from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand",
+        "from __PACKAGE_NAME__.application.sample_item.dto import UpdateSampleItemDTO",
+        "",
+        'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
+        "",
+        "",
+        '@router.put("/{item_id}", dependencies=[authorized("admin", "editor")])' if include_auth else '@router.put("/{item_id}")',
+        "async def update_sample_item(item_id: str, payload: UpdateSampleItemDTO, request: Request):",
+        f'    """Update an existing sample item (CQRS: write side).{role_note}"""',
+        "    command = UpdateSampleItemCommand(item_id=item_id, name=payload.name, description=payload.description, tags=payload.tags)",
+        "    item = await request.app.state.container.mediator.send(command)",
+        "    if item is None:",
+        '        raise HTTPException(status_code=404, detail="Sample item not found")',
+        '    return success_response(message="Sample item updated successfully", data=item.model_dump())',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _render_route_delete_sample_item(include_auth: bool) -> str:
+    """DELETE /sample-items/{item_id} route file; admin-only when auth is enabled."""
+    role_note = " Requires the admin role." if include_auth else ""
+    lines = [
+        '"""DELETE /sample-items/{item_id} - delete a sample item."""',
+        "",
+        "from fastapi import APIRouter, HTTPException, Request",
+        "",
+        "from corewishlib.responses import success_response",
+        "",
+    ]
+    if include_auth:
+        lines.append("from __PACKAGE_NAME__.api.dependencies.authorization import authorized")
+    lines += [
+        "from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand",
+        "",
+        'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
+        "",
+        "",
+        '@router.delete("/{item_id}", dependencies=[authorized("admin")])' if include_auth else '@router.delete("/{item_id}")',
+        "async def delete_sample_item(item_id: str, request: Request):",
+        f'    """Delete a sample item (CQRS: write side).{role_note}"""',
+        "    deleted = await request.app.state.container.mediator.send(DeleteSampleItemCommand(item_id=item_id))",
+        "    if not deleted:",
+        '        raise HTTPException(status_code=404, detail="Sample item not found")',
+        '    return success_response(message="Sample item deleted successfully", data={"deleted": True})',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+_ROUTE_SYSTEM_INFO = dedent('''\
+    """GET /system/info - service metadata and integration health."""
+
+    from fastapi import APIRouter, Request
+
+    from corewishlib.responses import success_response
+
+    router = APIRouter(prefix="/system", tags=["system"])
+
+
+    @router.get("/info")
+    async def get_system_info(request: Request):
+        """Report service name/version plus the health of optional integrations."""
+        container = request.app.state.container
+        return success_response(
+            message="System information retrieved successfully",
+            data={
+                "service": container.settings.APP_NAME,
+                "version": container.settings.APP_VERSION,
+                "debug": container.settings.DEBUG,
+                "integrations": container.integration_summary(),
+                "health": container.health_tracker.summary(),
+            },
+        )
+''')
+
+
+_ROUTE_SYSTEM_ADMIN_ONLY = dedent('''\
+    """GET /system/admin-only - role-guard demo using authorize_route."""
+
+    from fastapi import APIRouter
+
+    from corewishlib.responses import success_response
+
+    from __PACKAGE_NAME__.api.dependencies.authorization import authorize_route
+
+    router = APIRouter(prefix="/system", tags=["system"])
+
+
+    @authorize_route(router.get, "/admin-only", roles=("admin",))
+    async def admin_only():
+        """Example of attaching authorization directly on the route decorator."""
+        return success_response(message="Admin access granted", data={"authorized": True})
+''')
 
 
 _AUTH_DEPENDENCY = dedent('''\
@@ -1052,24 +1085,15 @@ _AUTHORIZATION_HELPERS = dedent('''\
 ''')
 
 
-_AUTH_ROUTES = dedent('''\
-    """Auth endpoints: register, login, refresh, logout, current user.
+_ROUTE_USER_REGISTER = dedent('''\
+    """POST /auth/register - create a new user account."""
 
-    CQRS flow: every endpoint builds a command/query and sends it through the
-    mediator. Refresh tokens are tracked as revocable sessions; access tokens
-    stay stateless and are validated purely by signature and expiry.
-    """
-
-    from fastapi import APIRouter, Depends, HTTPException, Request, status
+    from fastapi import APIRouter, HTTPException, Request, status
 
     from corewishlib.responses import success_response
 
-    from __PACKAGE_NAME__.api.dependencies.auth import get_current_user
-    from __PACKAGE_NAME__.application.user.commands.login import LoginCommand
-    from __PACKAGE_NAME__.application.user.commands.logout import LogoutCommand
-    from __PACKAGE_NAME__.application.user.commands.refresh_tokens import RefreshTokensCommand
     from __PACKAGE_NAME__.application.user.commands.register_user import RegisterUserCommand
-    from __PACKAGE_NAME__.application.user.dto import LoginRequestDTO, RefreshTokenDTO, RegisterUserDTO
+    from __PACKAGE_NAME__.application.user.dto import RegisterUserDTO
 
     router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -1083,6 +1107,20 @@ _AUTH_ROUTES = dedent('''\
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         return success_response(message="User registered successfully", data=user.model_dump())
+''')
+
+
+_ROUTE_USER_LOGIN = dedent('''\
+    """POST /auth/login - verify credentials and issue a token pair."""
+
+    from fastapi import APIRouter, HTTPException, Request, status
+
+    from corewishlib.responses import success_response
+
+    from __PACKAGE_NAME__.application.user.commands.login import LoginCommand
+    from __PACKAGE_NAME__.application.user.dto import LoginRequestDTO
+
+    router = APIRouter(prefix="/auth", tags=["auth"])
 
 
     @router.post("/login")
@@ -1093,6 +1131,20 @@ _AUTH_ROUTES = dedent('''\
         if result is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
         return success_response(message="Login successful", data=result.model_dump())
+''')
+
+
+_ROUTE_USER_REFRESH = dedent('''\
+    """POST /auth/refresh - rotate the token pair using a refresh token."""
+
+    from fastapi import APIRouter, HTTPException, Request, status
+
+    from corewishlib.responses import success_response
+
+    from __PACKAGE_NAME__.application.user.commands.refresh_tokens import RefreshTokensCommand
+    from __PACKAGE_NAME__.application.user.dto import RefreshTokenDTO
+
+    router = APIRouter(prefix="/auth", tags=["auth"])
 
 
     @router.post("/refresh")
@@ -1103,6 +1155,20 @@ _AUTH_ROUTES = dedent('''\
         if result is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
         return success_response(message="Token refreshed successfully", data=result.model_dump())
+''')
+
+
+_ROUTE_USER_LOGOUT = dedent('''\
+    """POST /auth/logout - revoke the refresh session."""
+
+    from fastapi import APIRouter, Request
+
+    from corewishlib.responses import success_response
+
+    from __PACKAGE_NAME__.application.user.commands.logout import LogoutCommand
+    from __PACKAGE_NAME__.application.user.dto import RefreshTokenDTO
+
+    router = APIRouter(prefix="/auth", tags=["auth"])
 
 
     @router.post("/logout")
@@ -1110,6 +1176,19 @@ _AUTH_ROUTES = dedent('''\
         """Revoke the refresh session so it can no longer mint new tokens."""
         revoked = await request.app.state.container.mediator.send(LogoutCommand(refresh_token=payload.refresh_token))
         return success_response(message="Logout successful", data={"revoked": revoked})
+''')
+
+
+_ROUTE_USER_ME = dedent('''\
+    """GET /auth/me - profile of the authenticated user."""
+
+    from fastapi import APIRouter, Depends
+
+    from corewishlib.responses import success_response
+
+    from __PACKAGE_NAME__.api.dependencies.auth import get_current_user
+
+    router = APIRouter(prefix="/auth", tags=["auth"])
 
 
     @router.get("/me")
@@ -3667,7 +3746,7 @@ def get_templates(
     templates.update({
         "src/__PACKAGE_NAME__/__init__.py": '"""__SERVICE_NAME__ package."""\n',
         "src/__PACKAGE_NAME__/api/__init__.py": '"""API layer: FastAPI app, routes, dependencies, websockets."""\n',
-        "src/__PACKAGE_NAME__/api/routes/__init__.py": '"""HTTP route modules (auto-registered)."""\n',
+        "src/__PACKAGE_NAME__/api/routes/__init__.py": '"""HTTP routes — one folder per feature, one file per endpoint (auto-registered)."""\n',
         "src/__PACKAGE_NAME__/api/websockets/__init__.py": '"""Websocket modules (auto-registered)."""\n',
         "src/__PACKAGE_NAME__/api/dependencies/__init__.py": '"""FastAPI dependencies (auth, authorization)."""\n',
         "src/__PACKAGE_NAME__/application/__init__.py": '"""Application layer: one folder per entity, CQRS inside (commands/ + queries/)."""\n',
@@ -3685,10 +3764,18 @@ def get_templates(
         "src/__PACKAGE_NAME__/infrastructure/repositories/__init__.py": '"""Repository implementations."""\n',
     })
 
-    # --- API layer ----------------------------------------------------------
+    # --- API layer (one folder per feature, one file per endpoint) ---------
     templates["src/__PACKAGE_NAME__/api/app.py"] = _render_app_py(include_tracing)
-    templates["src/__PACKAGE_NAME__/api/routes/sample_items.py"] = _render_sample_items_route(include_auth)
-    templates["src/__PACKAGE_NAME__/api/routes/system.py"] = _render_system_route(include_auth)
+    templates.update({
+        "src/__PACKAGE_NAME__/api/routes/sample_item/__init__.py": '"""SampleItem endpoints — one file per endpoint."""\n',
+        "src/__PACKAGE_NAME__/api/routes/sample_item/create_sample_item.py": _render_route_create_sample_item(include_auth),
+        "src/__PACKAGE_NAME__/api/routes/sample_item/update_sample_item.py": _render_route_update_sample_item(include_auth),
+        "src/__PACKAGE_NAME__/api/routes/sample_item/delete_sample_item.py": _render_route_delete_sample_item(include_auth),
+        "src/__PACKAGE_NAME__/api/routes/sample_item/get_sample_item.py": _render_route_get_sample_item(include_auth),
+        "src/__PACKAGE_NAME__/api/routes/sample_item/list_sample_items.py": _render_route_list_sample_items(include_auth),
+        "src/__PACKAGE_NAME__/api/routes/system/__init__.py": '"""System endpoints — one file per endpoint."""\n',
+        "src/__PACKAGE_NAME__/api/routes/system/info.py": _ROUTE_SYSTEM_INFO,
+    })
     templates["src/__PACKAGE_NAME__/api/websockets/notifications.py"] = _WEBSOCKET_NOTIFICATIONS
 
     # --- Application + domain layers (CQRS: one file per use case) ---------
@@ -3727,7 +3814,13 @@ def get_templates(
         templates.update({
             "src/__PACKAGE_NAME__/api/dependencies/auth.py": _AUTH_DEPENDENCY,
             "src/__PACKAGE_NAME__/api/dependencies/authorization.py": _AUTHORIZATION_HELPERS,
-            "src/__PACKAGE_NAME__/api/routes/auth.py": _AUTH_ROUTES,
+            "src/__PACKAGE_NAME__/api/routes/user/__init__.py": '"""User/auth endpoints — one file per endpoint."""\n',
+            "src/__PACKAGE_NAME__/api/routes/user/register_user.py": _ROUTE_USER_REGISTER,
+            "src/__PACKAGE_NAME__/api/routes/user/login.py": _ROUTE_USER_LOGIN,
+            "src/__PACKAGE_NAME__/api/routes/user/refresh_tokens.py": _ROUTE_USER_REFRESH,
+            "src/__PACKAGE_NAME__/api/routes/user/logout.py": _ROUTE_USER_LOGOUT,
+            "src/__PACKAGE_NAME__/api/routes/user/me.py": _ROUTE_USER_ME,
+            "src/__PACKAGE_NAME__/api/routes/system/admin_only.py": _ROUTE_SYSTEM_ADMIN_ONLY,
             "src/__PACKAGE_NAME__/application/user/dto.py": _AUTH_DTO,
             "src/__PACKAGE_NAME__/application/user/commands/register_user.py": _REGISTER_USER_COMMAND,
             "src/__PACKAGE_NAME__/application/user/commands/login.py": _LOGIN_COMMAND,

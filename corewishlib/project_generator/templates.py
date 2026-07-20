@@ -550,8 +550,12 @@ def _render_readme(
         "                                                          -> SQLAlchemy / in-memory (infrastructure)",
         "```",
         "",
-        "Handlers are registered on the `Mediator` in `infrastructure/bootstrap/container.py` —",
-        "one handler per message type — and routes reach it via `request.app.state.container.mediator`.",
+        "Handlers are **discovered automatically at startup** (like .NET MediatR's assembly",
+        "scanning): `Mediator.register_package()` walks the `application/` package, pairs every",
+        "`XxxCommand`/`XxxQuery` with its `XxxHandler` from the same file, and injects handler",
+        "constructor dependencies **by type** from the service map declared once in",
+        "`infrastructure/bootstrap/container.py`. Routes reach the mediator via",
+        "`request.app.state.container.mediator`.",
         "",
         "### Adding a new use case",
         "",
@@ -573,9 +577,12 @@ def _render_readme(
         "        ...",
         "```",
         "",
-        "2. Register it in the container: `self.mediator.register(ArchiveSampleItemCommand, ArchiveSampleItemHandler(...))`",
-        "3. Expose it: add ONE new file under `api/routes/<entity>/` (e.g. `archive_sample_item.py`) with its own",
-        "   `router` and single endpoint that sends the message — it is discovered and registered automatically:",
+        "   The handler is discovered and wired **automatically** at startup — no registration code.",
+        "   Its constructor dependencies are injected by type; only a brand-new service type would",
+        "   need one new entry in the container's `services={...}` map.",
+        "",
+        "2. Expose it: add ONE new file under `api/routes/<entity>/` (e.g. `archive_sample_item.py`) with its own",
+        "   `router` and single endpoint that sends the message — routes register themselves automatically too:",
         "",
         "```python",
         'router = APIRouter(prefix="/sample-items", tags=["sample-items"])',
@@ -607,6 +614,8 @@ def _render_readme(
         "| Controller action | route function in `api/routes/` |",
         '| `[Authorize(Roles = "admin")]` | `dependencies=[authorized("admin")]` |',
         "| MediatR `IRequest` / `IRequestHandler` | `Command`/`Query` dataclass + handler class |",
+        '| `services.AddMediatR(assembly)` scanning | `mediator.register_package("...application", services={...})` |',
+        "| Constructor injection by the DI container | handler `__init__` params resolved by type from the service map |",
         "| `await _mediator.Send(command)` | `await container.mediator.send(command)` |",
         "| `Application/Common/Interfaces` | `application/common/interfaces.py` |",
         "| `Infrastructure/Services` | `infrastructure/services/` |",
@@ -2480,22 +2489,18 @@ def _render_container(
     if include_auth:
         imports.insert(0, "from corewishlib.auth import JWTManager, PasswordHasher")
 
+    # Only service TYPES are imported — handler classes are discovered by
+    # Mediator.register_package(), so new use cases never touch this file.
     app_imports = [
-        "from __PACKAGE_NAME__.application.sample_item.commands.create_sample_item import CreateSampleItemCommand, CreateSampleItemHandler",
-        "from __PACKAGE_NAME__.application.sample_item.commands.delete_sample_item import DeleteSampleItemCommand, DeleteSampleItemHandler",
-        "from __PACKAGE_NAME__.application.sample_item.commands.update_sample_item import UpdateSampleItemCommand, UpdateSampleItemHandler",
-        "from __PACKAGE_NAME__.application.sample_item.queries.get_sample_item import GetSampleItemHandler, GetSampleItemQuery",
-        "from __PACKAGE_NAME__.application.sample_item.queries.list_sample_items import ListSampleItemsHandler, ListSampleItemsQuery",
+        "from __PACKAGE_NAME__.application.common.interfaces import IEmailSender",
+        "from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository",
         "from __PACKAGE_NAME__.infrastructure.services.console_email_sender import ConsoleEmailSender",
     ]
     if include_auth:
         app_imports += [
-            "from __PACKAGE_NAME__.application.user.commands.login import LoginCommand, LoginHandler",
-            "from __PACKAGE_NAME__.application.user.commands.logout import LogoutCommand, LogoutHandler",
-            "from __PACKAGE_NAME__.application.user.commands.refresh_tokens import RefreshTokensCommand, RefreshTokensHandler",
-            "from __PACKAGE_NAME__.application.user.commands.register_user import RegisterUserCommand, RegisterUserHandler",
-            "from __PACKAGE_NAME__.application.user.queries.get_current_user import GetCurrentUserHandler, GetCurrentUserQuery",
             "from __PACKAGE_NAME__.application.user.token_issuer import TokenIssuer",
+            "from __PACKAGE_NAME__.domain.repositories.refresh_token_session_repository import RefreshTokenSessionRepository",
+            "from __PACKAGE_NAME__.domain.repositories.user_repository import UserRepository",
         ]
     if include_persistence:
         app_imports.append("from __PACKAGE_NAME__.infrastructure.database.session import SessionLocal")
@@ -2580,25 +2585,34 @@ def _render_container(
     else:
         init_lines.append("        self.sample_item_repository = InMemorySampleItemRepository()")
 
-    # CQRS: the mediator maps each command/query type to its single handler.
-    init_lines += [
-        "",
-        "        # --- CQRS mediator: exactly one handler per command/query ---",
-        "        self.mediator = Mediator()",
-        "        self.mediator.register(CreateSampleItemCommand, CreateSampleItemHandler(self.sample_item_repository))",
-        "        self.mediator.register(UpdateSampleItemCommand, UpdateSampleItemHandler(self.sample_item_repository))",
-        "        self.mediator.register(DeleteSampleItemCommand, DeleteSampleItemHandler(self.sample_item_repository))",
-        "        self.mediator.register(GetSampleItemQuery, GetSampleItemHandler(self.sample_item_repository))",
-        "        self.mediator.register(ListSampleItemsQuery, ListSampleItemsHandler(self.sample_item_repository))",
+    # CQRS: handlers are auto-discovered; the container only supplies services.
+    services_map = [
+        "                SampleItemRepository: self.sample_item_repository,",
+        "                IEmailSender: self.email_sender,",
     ]
     if include_auth:
-        init_lines += [
-            "        self.mediator.register(RegisterUserCommand, RegisterUserHandler(self.user_repository, self.password_hasher, self.email_sender))",
-            "        self.mediator.register(LoginCommand, LoginHandler(self.user_repository, self.password_hasher, self.token_issuer))",
-            "        self.mediator.register(RefreshTokensCommand, RefreshTokensHandler(self.user_repository, self.refresh_token_session_repository, self.jwt_manager, self.token_issuer))",
-            "        self.mediator.register(LogoutCommand, LogoutHandler(self.refresh_token_session_repository, self.jwt_manager))",
-            "        self.mediator.register(GetCurrentUserQuery, GetCurrentUserHandler(self.user_repository, self.jwt_manager))",
+        services_map += [
+            "                UserRepository: self.user_repository,",
+            "                RefreshTokenSessionRepository: self.refresh_token_session_repository,",
+            "                JWTManager: self.jwt_manager,",
+            "                PasswordHasher: self.password_hasher,",
+            "                TokenIssuer: self.token_issuer,",
         ]
+    init_lines += [
+        "",
+        "        # --- CQRS mediator: handlers discovered automatically (like .NET MediatR) ---",
+        "        # register_package() scans the application package, pairs every",
+        "        # XxxCommand/XxxQuery with its XxxHandler (same file), and injects handler",
+        "        # constructor dependencies by type from the service map below. Adding a new",
+        "        # use case needs NO change here unless it introduces a new service type.",
+        "        self.mediator = Mediator()",
+        "        self.mediator.register_package(",
+        '            "__PACKAGE_NAME__.application",',
+        "            services={",
+        *services_map,
+        "            },",
+        "        )",
+    ]
 
     integration_attrs = []
     if include_redis:
@@ -2677,12 +2691,13 @@ def _render_container(
         summary_lines.append('            "consul": self.consul_service is not None,')
 
     lines = [
-        '"""Service container: builds repositories, handlers, and the CQRS mediator.',
+        '"""Service container: builds services and the CQRS mediator.',
         "",
         "Instantiated once in the FastAPI lifespan and exposed as",
-        "`app.state.container`. Every command/query handler is registered on the",
-        "mediator here — this is the single place where use cases get wired to",
-        "their dependencies. No DI framework required.",
+        "`app.state.container`. Command/query handlers are NOT wired here —",
+        "they are discovered automatically by `Mediator.register_package()`,",
+        "which injects their dependencies by type from the service map below",
+        "(the .NET `AddMediatR` + constructor-injection experience).",
         '"""',
         "",
         *imports,

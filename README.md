@@ -1631,7 +1631,30 @@ Behavior:
 - a handler is any object with an async `handle(message)` method, or an async callable
 - `mediator.registered_types` lists registered message types (useful for startup assertions)
 
-The project generator uses this module for its application layer: routes build command/query messages and send them through the mediator, keeping the HTTP layer free of business logic.
+#### Handler auto-discovery (like `services.AddMediatR(assembly)`)
+
+Instead of registering handlers one by one, scan a whole package:
+
+```python
+mediator = Mediator()
+mediator.register_package(
+    "myapp.application",
+    services={
+        OrderRepository: order_repository,   # {type: instance} — the DI service map
+        IEmailSender: email_sender,
+    },
+)
+```
+
+How discovery works:
+
+- every module under the package is imported recursively
+- each `Command`/`Query` subclass is paired with its handler by naming convention — `CreateOrderCommand` → `CreateOrderHandler` (falling back to "the single message + single handler in the module")
+- handler `__init__` parameters are resolved from `services` **by type annotation** (exact type, subclass, or `isinstance` match), like constructor injection in a DI container
+- parameters with defaults may be omitted from the map; unresolvable required parameters raise a clear `LookupError` at startup
+- a message without a matching handler also fails loudly at startup, not at request time
+
+The project generator uses this module for its application layer: routes build command/query messages and send them through the mediator, and all handlers are discovered automatically at startup — adding a use case requires no registration code.
 
 ---
 

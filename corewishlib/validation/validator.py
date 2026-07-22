@@ -35,7 +35,7 @@ T = TypeVar("T")
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ValidationFailure:
     """One failed rule: which field, and why."""
 
@@ -43,7 +43,7 @@ class ValidationFailure:
     message: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ValidationResult:
     """Outcome of running a Validator against one instance."""
 

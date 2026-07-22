@@ -6,7 +6,7 @@ database ORM, messaging (RabbitMQ/Redis), object storage (MinIO), vector DB (Mil
 middlewares, resilience patterns, service discovery, encryption, profiling, and more.
 """
 
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 # ---------- Configuration ----------
 from corewishlib.config import SettingsLoader, get_app_settings
@@ -74,7 +74,13 @@ except ImportError:
 from corewishlib.cache import ICacheBackend, CacheService, KeyBuilder, cached, invalidates, MemoryBackend, RedisBackend
 
 # ---------- CQRS ----------
-from corewishlib.cqrs import Command, Query, Mediator
+from corewishlib.cqrs import Command, LoggingBehavior, Mediator, PipelineBehavior, Query
+
+# ---------- Validation (FluentValidation-style) ----------
+from corewishlib.validation import RuleBuilder, ValidationBehavior, ValidationFailure, ValidationResult, Validator
+
+# ---------- Mapping (AutoMapper-style) ----------
+from corewishlib.mapping import Mapper, default_mapper
 
 # ---------- Events ----------
 from corewishlib.events import DomainEvent, EventBus, default_bus, on_event
@@ -122,7 +128,11 @@ __all__ = [
     # Cache
     "ICacheBackend", "CacheService", "KeyBuilder", "cached", "invalidates", "MemoryBackend", "RedisBackend",
     # CQRS
-    "Command", "Query", "Mediator",
+    "Command", "Query", "Mediator", "PipelineBehavior", "LoggingBehavior",
+    # Validation (FluentValidation-style)
+    "Validator", "RuleBuilder", "ValidationFailure", "ValidationResult", "ValidationBehavior",
+    # Mapping (AutoMapper-style)
+    "Mapper", "default_mapper",
     # Events
     "DomainEvent", "EventBus", "default_bus", "on_event",
     # Pagination

@@ -1,3 +1,3 @@
-from corewishlib.cqrs.mediator import Command, Mediator, Query
+from corewishlib.cqrs.mediator import Command, LoggingBehavior, Mediator, PipelineBehavior, Query
 
-__all__ = ["Command", "Query", "Mediator"]
+__all__ = ["Command", "Query", "Mediator", "PipelineBehavior", "LoggingBehavior"]

@@ -14,7 +14,7 @@ Placeholders replaced by the generator:
 
 from textwrap import dedent
 
-COREWISHLIB_TEMPLATE_VERSION = "3.1.0"
+COREWISHLIB_TEMPLATE_VERSION = "3.2.0"
 
 
 # ---------------------------------------------------------------------------
@@ -434,6 +434,12 @@ def _render_readme(
         "- full CRUD example use cases for `SampleItem` (create, get, list, update, delete)",
         "- .NET-style service ports: `IEmailSender` interface in `application/common`,"
         " console adapter in `infrastructure/services`, wired in the container",
+        "- pipeline behaviors (MediatR-style): `LoggingBehavior` times every command/query,"
+        " `ValidationBehavior` rejects invalid ones before their handler runs",
+        "- FluentValidation-style command validators (`corewishlib.validation`), discovered"
+        " automatically alongside their command",
+        "- AutoMapper-style entity->DTO mapping (`corewishlib.mapping`), including one"
+        " computed-field example",
     ]
     if include_auth:
         included += [
@@ -581,7 +587,17 @@ def _render_readme(
         "   Its constructor dependencies are injected by type; only a brand-new service type would",
         "   need one new entry in the container's `services={...}` map.",
         "",
-        "2. Expose it: add ONE new file under `api/routes/<entity>/` (e.g. `archive_sample_item.py`) with its own",
+        "2. (Optional) Add validation rules by defining `ArchiveSampleItemCommandValidator` in the",
+        "   SAME file — it is discovered exactly like the handler, no registration needed either:",
+        "",
+        "```python",
+        "class ArchiveSampleItemCommandValidator(Validator):",
+        "    def __init__(self):",
+        "        super().__init__()",
+        '        self.rule_for("item_id", lambda c: c.item_id).not_empty()',
+        "```",
+        "",
+        "3. Expose it: add ONE new file under `api/routes/<entity>/` (e.g. `archive_sample_item.py`) with its own",
         "   `router` and single endpoint that sends the message — routes register themselves automatically too:",
         "",
         "```python",
@@ -607,6 +623,55 @@ def _render_readme(
         "`infrastructure/services/` and swap one line in the container — handlers never change.",
         "Add your own ports (`IPaymentGateway`, `ISmsSender`, ...) the same way.",
         "",
+        "### Pipeline behaviors (MediatR-style)",
+        "",
+        "`corewishlib.cqrs.PipelineBehavior` wraps every `mediator.send()` call — the same role as",
+        "MediatR's `IPipelineBehavior<TRequest, TResponse>`. Two are wired in the container, outermost first:",
+        "",
+        "```python",
+        "self.mediator.add_behavior(LoggingBehavior())               # logs every command/query + timing",
+        "self.mediator.add_behavior(ValidationBehavior(self.mediator.validators))  # rejects invalid ones",
+        "```",
+        "",
+        "Add your own by subclassing `PipelineBehavior` and calling `mediator.add_behavior(...)` once more",
+        "(e.g. a transaction-per-command behavior, or metrics/tracing).",
+        "",
+        "### Validation (FluentValidation-style)",
+        "",
+        "`corewishlib.validation.Validator` gives commands/queries the same fluent rule syntax as",
+        "FluentValidation's `AbstractValidator<T>`. See `CreateSampleItemCommandValidator` in",
+        "`application/sample_item/commands/create_sample_item.py` and `RegisterUserCommandValidator`",
+        "in `application/user/commands/register_user.py` for working examples:",
+        "",
+        "```python",
+        "class CreateSampleItemCommandValidator(Validator):",
+        "    def __init__(self):",
+        "        super().__init__()",
+        '        self.rule_for("name", lambda c: c.name).not_empty().max_length(120)',
+        "```",
+        "",
+        "Validators are discovered the same way as handlers — a `XxxCommandValidator`/`XxxQueryValidator`",
+        "class in the same file, zero registration code. Note the DTOs already enforce the same limits",
+        "at the HTTP boundary (pydantic `Field(...)`); validating the *command* too means it stays valid",
+        "even when built from somewhere other than an HTTP request (a background job, another handler, a test).",
+        "",
+        "### Mapping (AutoMapper-style)",
+        "",
+        "`corewishlib.mapping.default_mapper` gives entity->DTO conversion the same shape as AutoMapper's",
+        "`CreateMap<TSource, TDest>()` + `Map<TDest>(source)`. Declared once per DTO module (see",
+        "`application/sample_item/dto.py`), then reused everywhere via the small `to_x_dto()` helper:",
+        "",
+        "```python",
+        "default_mapper.create_map(SampleItem, SampleItemDTO, extra={\"tag_count\": lambda item: len(item.tags)})",
+        "",
+        "def to_sample_item_dto(entity: SampleItem) -> SampleItemDTO:",
+        "    return default_mapper.map(entity, SampleItemDTO)",
+        "```",
+        "",
+        "Fields with matching names are copied automatically; `extra` supplies computed or renamed fields",
+        "(AutoMapper's `.ForMember(...)`). Field lookup happens once at `create_map()` time, so `map()`",
+        "itself is just attribute copying — cheap even when mapping a whole list of entities.",
+        "",
         "### Coming from .NET?",
         "",
         "| .NET Clean Architecture | This template |",
@@ -617,10 +682,12 @@ def _render_readme(
         '| `services.AddMediatR(assembly)` scanning | `mediator.register_package("...application", services={...})` |',
         "| Constructor injection by the DI container | handler `__init__` params resolved by type from the service map |",
         "| `await _mediator.Send(command)` | `await container.mediator.send(command)` |",
+        "| `IPipelineBehavior<TRequest, TResponse>` | `corewishlib.cqrs.PipelineBehavior` + `mediator.add_behavior(...)` |",
+        "| `AbstractValidator<T>` / `RuleFor(...)` | `corewishlib.validation.Validator` + `rule_for(...)` |",
+        "| `CreateMap<TSrc, TDest>()` / `Map<TDest>(x)` | `default_mapper.create_map(...)` / `default_mapper.map(x, TDest)` |",
         "| `Application/Common/Interfaces` | `application/common/interfaces.py` |",
         "| `Infrastructure/Services` | `infrastructure/services/` |",
         "| DI registrations in `Program.cs` | `infrastructure/bootstrap/container.py` |",
-        "| FluentValidation request validators | pydantic DTO validation |",
         "| EF Core entities + repositories | SQLAlchemy models + repository implementations |",
         "",
         "## Included",
@@ -1241,6 +1308,8 @@ _SAMPLE_ITEM_DTO = dedent('''\
 
     from pydantic import BaseModel, Field
 
+    from corewishlib.mapping import default_mapper
+
     from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
 
 
@@ -1268,17 +1337,20 @@ _SAMPLE_ITEM_DTO = dedent('''\
         description: str
         tags: list[str]
         created_at: datetime
+        # Computed field - demonstrates AutoMapper-style custom member mapping
+        # (.NET: .ForMember(d => d.TagCount, opt => opt.MapFrom(s => s.Tags.Count))).
+        tag_count: int
+
+
+    # AutoMapper-style: declare the mapping once at import time. "id", "name",
+    # "description", "tags", and "created_at" are copied automatically because
+    # SampleItem declares fields with the same names; "tag_count" is computed.
+    default_mapper.create_map(SampleItem, SampleItemDTO, extra={"tag_count": lambda item: len(item.tags)})
 
 
     def to_sample_item_dto(entity: SampleItem) -> SampleItemDTO:
         """Map the domain entity to its API-facing DTO (shared by all handlers)."""
-        return SampleItemDTO(
-            id=entity.id,
-            name=entity.name,
-            description=entity.description,
-            tags=entity.tags,
-            created_at=entity.created_at,
-        )
+        return default_mapper.map(entity, SampleItemDTO)
 ''')
 
 
@@ -1288,6 +1360,8 @@ _AUTH_DTO = dedent('''\
     from datetime import datetime
 
     from pydantic import BaseModel, EmailStr, Field
+
+    from corewishlib.mapping import default_mapper
 
     from __PACKAGE_NAME__.domain.entities.user import User
 
@@ -1336,17 +1410,16 @@ _AUTH_DTO = dedent('''\
         user: AuthUserDTO
 
 
+    # AutoMapper-style: AuthUserDTO's fields are a strict subset of User's (no
+    # password_hash on the DTO), so every field is copied automatically -
+    # password_hash can never leak because the mapper only ever pulls fields
+    # the DESTINATION declares.
+    default_mapper.create_map(User, AuthUserDTO)
+
+
     def to_auth_user_dto(user: User) -> AuthUserDTO:
         """Map the domain user to its public DTO (shared by all auth handlers)."""
-        return AuthUserDTO(
-            id=user.id,
-            email=user.email,
-            full_name=user.full_name,
-            roles=user.roles,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            last_login_at=user.last_login_at,
-        )
+        return default_mapper.map(user, AuthUserDTO)
 ''')
 
 
@@ -1362,6 +1435,7 @@ _CREATE_SAMPLE_ITEM_COMMAND = dedent('''\
 
     from corewishlib.cqrs import Command
     from corewishlib.utils import utc_now_naive
+    from corewishlib.validation import Validator
 
     from __PACKAGE_NAME__.application.sample_item.dto import SampleItemDTO, to_sample_item_dto
     from __PACKAGE_NAME__.domain.entities.sample_item import SampleItem
@@ -1373,6 +1447,22 @@ _CREATE_SAMPLE_ITEM_COMMAND = dedent('''\
         name: str
         description: str = ""
         tags: list[str] = field(default_factory=list)
+
+
+    class CreateSampleItemCommandValidator(Validator):
+        """FluentValidation-style rules for CreateSampleItemCommand.
+
+        Discovered and wired automatically (naming convention: "<Command>Validator"
+        in the same file) - no registration code needed. The DTO already enforces
+        these same limits at the HTTP boundary; validating the command too means a
+        command built from *any* caller (a background job, another handler, a
+        test) is still guaranteed valid before the handler ever runs.
+        """
+
+        def __init__(self):
+            super().__init__()
+            self.rule_for("name", lambda c: c.name).not_empty().max_length(120)
+            self.rule_for("description", lambda c: c.description).max_length(500)
 
 
     class CreateSampleItemHandler:
@@ -1579,6 +1669,7 @@ _REGISTER_USER_COMMAND = dedent('''\
 
     from corewishlib.auth import PasswordHasher
     from corewishlib.cqrs import Command
+    from corewishlib.validation import Validator
 
     from __PACKAGE_NAME__.application.common.interfaces import IEmailSender
     from __PACKAGE_NAME__.application.user.dto import AuthUserDTO, to_auth_user_dto
@@ -1591,6 +1682,21 @@ _REGISTER_USER_COMMAND = dedent('''\
         email: str
         password: str
         full_name: str
+
+
+    class RegisterUserCommandValidator(Validator):
+        """FluentValidation-style rules for RegisterUserCommand.
+
+        Discovered and wired automatically alongside the handler. Keeps
+        registration self-validating even if a command were ever built
+        outside the HTTP layer (e.g. from an admin script or a test).
+        """
+
+        def __init__(self):
+            super().__init__()
+            self.rule_for("email", lambda c: c.email).not_empty().email()
+            self.rule_for("password", lambda c: c.password).min_length(8)
+            self.rule_for("full_name", lambda c: c.full_name).not_empty().max_length(120)
 
 
     class RegisterUserHandler:
@@ -2482,9 +2588,10 @@ def _render_container(
 ) -> str:
     """Service container: one renderer for every persistence/auth combination."""
     imports = [
-        "from corewishlib.cqrs import Mediator",
+        "from corewishlib.cqrs import LoggingBehavior, Mediator",
         "from corewishlib.events import EventBus",
         "from corewishlib.process import HealthTracker",
+        "from corewishlib.validation import ValidationBehavior",
     ]
     if include_auth:
         imports.insert(0, "from corewishlib.auth import JWTManager, PasswordHasher")
@@ -2605,6 +2712,8 @@ def _render_container(
         "        # XxxCommand/XxxQuery with its XxxHandler (same file), and injects handler",
         "        # constructor dependencies by type from the service map below. Adding a new",
         "        # use case needs NO change here unless it introduces a new service type.",
+        "        # It also discovers XxxCommandValidator/XxxQueryValidator classes (same file)",
+        "        # into self.mediator.validators, which ValidationBehavior reads from below.",
         "        self.mediator = Mediator()",
         "        self.mediator.register_package(",
         '            "__PACKAGE_NAME__.application",',
@@ -2612,6 +2721,11 @@ def _render_container(
         *services_map,
         "            },",
         "        )",
+        "",
+        "        # Pipeline behaviors run around every send(), outermost first (MediatR-style):",
+        "        # every command/query is logged, then validated before its handler runs.",
+        "        self.mediator.add_behavior(LoggingBehavior())",
+        "        self.mediator.add_behavior(ValidationBehavior(self.mediator.validators))",
     ]
 
     integration_attrs = []
@@ -2694,10 +2808,12 @@ def _render_container(
         '"""Service container: builds services and the CQRS mediator.',
         "",
         "Instantiated once in the FastAPI lifespan and exposed as",
-        "`app.state.container`. Command/query handlers are NOT wired here —",
-        "they are discovered automatically by `Mediator.register_package()`,",
-        "which injects their dependencies by type from the service map below",
-        "(the .NET `AddMediatR` + constructor-injection experience).",
+        "`app.state.container`. Command/query handlers (and their FluentValidation-",
+        "style validators) are NOT wired here — they are discovered automatically",
+        "by `Mediator.register_package()`, which injects dependencies by type from",
+        "the service map below (the .NET `AddMediatR` + constructor-injection",
+        "experience). LoggingBehavior and ValidationBehavior are the pipeline",
+        "behaviors that wrap every dispatched command/query.",
         '"""',
         "",
         *imports,

@@ -17,6 +17,8 @@ The package is intentionally split into focused modules, so you can install only
 - [Module Documentation](#module-documentation)
   - [Cache](#cache)
   - [CQRS](#cqrs)
+  - [Validation](#validation)
+  - [Mapping](#mapping)
   - [Events](#events)
   - [Pagination](#pagination)
   - [Health](#health)
@@ -52,7 +54,9 @@ The package is intentionally split into focused modules, so you can install only
 - `enums`: shared status and component enums
 - `project_generator`: CLI scaffold for onion-architecture FastAPI services
 - `cache`: Redis and in-memory cache with `@cached` decorator, `ICacheBackend` protocol, and TTL management
-- `cqrs`: `Command`/`Query` markers and an async `Mediator` for one-handler-per-use-case dispatch (MediatR style)
+- `cqrs`: `Command`/`Query` markers, an async `Mediator` with handler auto-discovery, and `PipelineBehavior` for cross-cutting logic (MediatR style)
+- `validation`: fluent `Validator`/`rule_for(...)` rules plus a `ValidationBehavior` pipeline behavior (FluentValidation style)
+- `mapping`: `Mapper`/`create_map()`/`map()` entity-to-DTO conversion with precomputed field profiles (AutoMapper style)
 - `events`: async in-process domain event bus with `@on_event` decorator (Observer / DDD pattern)
 - `pagination`: offset and cursor pagination with `PageParams`, `PageResult`, and SQLAlchemy helpers
 - `health`: pluggable deep health probe system — database, Redis, HTTP, and RabbitMQ probes with `HealthChecker`
@@ -1656,6 +1660,96 @@ How discovery works:
 
 The project generator uses this module for its application layer: routes build command/query messages and send them through the mediator, and all handlers are discovered automatically at startup — adding a use case requires no registration code.
 
+#### Pipeline behaviors (like MediatR's `IPipelineBehavior<TRequest, TResponse>`)
+
+Cross-cutting logic — logging, validation, transactions, metrics — wraps every `send()` call instead of being duplicated in every handler:
+
+```python
+from corewishlib.cqrs import PipelineBehavior, LoggingBehavior
+
+class TimingBehavior(PipelineBehavior):
+    async def handle(self, message, next_handler):
+        # do work before, call next_handler() to continue the pipeline, do work after
+        return await next_handler()
+
+mediator.add_behavior(LoggingBehavior())     # built-in: logs every message + timing
+mediator.add_behavior(TimingBehavior())      # your own, runs after LoggingBehavior
+```
+
+Behavior:
+
+- the first behavior added is outermost — it runs first and sees the final result (or exception) last
+- call `await next_handler()` to continue to the next behavior, or the handler once all behaviors have run; skip the call to short-circuit the pipeline
+- `LoggingBehavior` is a small built-in example (loguru debug/error + timing); write your own by subclassing `PipelineBehavior`
+- adding behaviors costs nothing when there are none: `send()` calls the handler directly unless at least one behavior is registered, and when behaviors exist, dispatch uses one small `__slots__` object (not one closure per behavior) to keep the per-call allocation constant regardless of chain length
+
+See [Validation](#validation) below for `ValidationBehavior`, the FluentValidation + MediatR combo built on this mechanism.
+
+---
+
+### Validation
+
+`corewishlib.validation` brings FluentValidation's fluent rule syntax to Python — `Validator`/`rule_for(...)` instead of `AbstractValidator<T>`/`RuleFor(...)` — plus a `ValidationBehavior` pipeline behavior that plugs straight into `corewishlib.cqrs.Mediator`.
+
+No extra dependencies required.
+
+```python
+from corewishlib.validation import Validator
+
+class CreateOrderCommandValidator(Validator):
+    def __init__(self):
+        super().__init__()
+        self.rule_for("product_id", lambda c: c.product_id).not_empty()
+        self.rule_for("quantity", lambda c: c.quantity).greater_than(0)
+
+result = CreateOrderCommandValidator().validate(command)
+if not result.is_valid:
+    print(result.error_message())   # "quantity: quantity must be greater than 0"
+```
+
+Available rules: `not_none`, `not_empty`, `min_length`, `max_length`, `matches(pattern)`, `email`, `greater_than`, `less_than`, `must(predicate, message)`.
+
+#### Wired into the mediator
+
+`register_package()` also discovers `XxxCommandValidator`/`XxxQueryValidator` classes (same naming convention, same file as the command/handler) into `mediator.validators`. Add the behavior once and every discovered validator runs automatically:
+
+```python
+mediator.register_package("myapp.application", services={...})   # discovers handlers AND validators
+mediator.add_behavior(ValidationBehavior(mediator.validators))    # raises ValidationException (422) on the first invalid message
+```
+
+Rules are declared once (typically in `__init__`) and `validate()` only replays that fixed list — a validator instance is cheap to reuse across every request, and `mediator.validators` is the same dict object `register_package()` mutated, so behavior order relative to registration doesn't matter.
+
+---
+
+### Mapping
+
+`corewishlib.mapping` is a minimal AutoMapper: declare a mapping once with `create_map()` (like `CreateMap<TSource, TDest>()`), then convert instances with `map()` (like `Map<TDest>(source)`).
+
+No extra dependencies required.
+
+```python
+from corewishlib.mapping import Mapper
+
+mapper = Mapper()
+mapper.create_map(Order, OrderDTO)  # same-named fields copied automatically
+mapper.create_map(
+    Order, OrderSummaryDTO,
+    extra={"item_count": lambda order: len(order.items)},  # computed/renamed field
+)
+
+dto = mapper.map(order, OrderDTO)
+summaries = mapper.map_many(orders, OrderSummaryDTO)
+```
+
+Behavior:
+
+- field matching is resolved once, at `create_map()` time (dest fields intersected with source fields) — `map()` itself is just attribute copying, with no per-call reflection, so mapping a whole list of entities stays cheap
+- `extra` supplies computed or renamed fields — the `.ForMember(d => d.X, opt => opt.MapFrom(...))` equivalent
+- only fields the *destination* declares are ever copied, so a DTO that omits a sensitive source field (e.g. a password hash) can never leak it through the mapper
+- `default_mapper` is a ready-to-use singleton (mirrors `events.default_bus`); use `Mapper()` directly for isolated mapping configurations (e.g. per-tenant)
+- works with pydantic `BaseModel`, `dataclass`, or plain classes on either side
+
 ---
 
 ### Events
@@ -1971,7 +2065,7 @@ config = ServiceConfig(
 | --- | --- |
 | `config`, `exceptions`, `helpers`, `utils`, `enums`, `deduplication`, `process`, `profiler`, `coordinator` | core install |
 | `project_generator` | core install |
-| `cache` (MemoryBackend), `cqrs`, `events`, `pagination` | core install |
+| `cache` (MemoryBackend), `cqrs`, `validation`, `mapping`, `events`, `pagination` | core install |
 | `auth` | `auth` |
 | `responses`, `middlewares`, `routing` | `fastapi` |
 | `tracing.TracingMiddleware` | `fastapi` |

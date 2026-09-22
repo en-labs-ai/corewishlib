@@ -159,10 +159,14 @@ class Mediator:
         otherwise by "single message + single handler in the module". Handler
         ``__init__`` parameters are resolved from *services* by type annotation.
 
-        A ``XxxCommandValidator``/``XxxQueryValidator`` class in the same module
-        (any object exposing ``.validate(message)``, e.g. a
-        ``corewishlib.validation.Validator``) is discovered the same way and
-        collected into ``self.validators`` — read by ``ValidationBehavior``.
+        A ``XxxCommandValidator``/``XxxQueryValidator`` class (any object
+        exposing ``.validate(message)``, e.g. a ``corewishlib.validation.Validator``)
+        is discovered the same way and collected into ``self.validators`` — read
+        by ``ValidationBehavior``. It's looked for in the same module first, then,
+        if not found there, in a sibling ``<module>_validator.py`` file next to it
+        (e.g. ``delete_document.py`` -> ``delete_document_validator.py``) — so a
+        command/query + handler can stay in one file while the validator lives in
+        its own, if that split is preferred.
 
         Args:
             package_name: Dotted package to scan (e.g. ``"myapp.application"``).
@@ -207,7 +211,7 @@ class Mediator:
                 registered.append(message_type)
                 logger.debug(f"CQRS: {message_type.__name__} -> {handler_cls.__name__}")
 
-                validator_cls = _find_validator(message_type, classes)
+                validator_cls = _find_validator(message_type, classes, module)
                 if validator_cls is not None:
                     self.validators[message_type] = _instantiate(validator_cls, services)
                     logger.debug(f"CQRS: {message_type.__name__} validated by {validator_cls.__name__}")
@@ -282,11 +286,26 @@ def _find_handler(message_type: type, messages: list, handler_classes: list):
     return None
 
 
-def _find_validator(message_type: type, classes: list):
-    """Find `XxxCommandValidator`/`XxxQueryValidator` by name (duck-typed: needs .validate())."""
+def _find_validator(message_type: type, classes: list, module: Any):
+    """Find `XxxCommandValidator`/`XxxQueryValidator`: same module first, then a
+    sibling `<module>_validator.py` file next to it (duck-typed: needs .validate())."""
     expected = f"{message_type.__name__}{_VALIDATOR_SUFFIX}"
     for cls in classes:
         if cls.__name__ == expected and callable(getattr(cls, "validate", None)) and not inspect.isabstract(cls):
+            return cls
+
+    sibling_name = f"{module.__name__}_validator"
+    try:
+        sibling = importlib.import_module(sibling_name)
+    except ImportError:
+        return None
+    for _, cls in inspect.getmembers(sibling, inspect.isclass):
+        if (
+            cls.__module__ == sibling.__name__
+            and cls.__name__ == expected
+            and callable(getattr(cls, "validate", None))
+            and not inspect.isabstract(cls)
+        ):
             return cls
     return None
 

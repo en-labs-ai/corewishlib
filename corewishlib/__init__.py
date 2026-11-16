@@ -7,7 +7,7 @@ middlewares, resilience patterns, service discovery, encryption, profiling, CQRS
 and AI tool calling / agents (``corewishlib.ai``).
 """
 
-__version__ = "3.4.0"
+__version__ = "4.0.0"
 
 # ---------- Configuration ----------
 from corewishlib.config import SettingsLoader, get_app_settings

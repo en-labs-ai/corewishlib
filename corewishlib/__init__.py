@@ -3,10 +3,11 @@ corewishlib - A modular Python utility library for backend microservices.
 
 Consolidates common patterns: configuration, logging, exceptions, responses,
 database ORM, messaging (RabbitMQ/Redis), object storage (MinIO), vector DB (Milvus),
-middlewares, resilience patterns, service discovery, encryption, profiling, and more.
+middlewares, resilience patterns, service discovery, encryption, profiling, CQRS,
+and AI tool calling / agents (``corewishlib.ai``).
 """
 
-__version__ = "3.3.0"
+__version__ = "3.4.0"
 
 # ---------- Configuration ----------
 from corewishlib.config import SettingsLoader, get_app_settings

@@ -6,7 +6,7 @@ Follows Single Responsibility: caching logic only, no serialisation details.
 
 from __future__ import annotations
 
-import asyncio
+import inspect
 from typing import Any, Optional
 
 from loguru import logger
@@ -59,13 +59,15 @@ class CacheService:
         cached = await self._backend.get(key)
         if cached is not None:
             return cached
-        value = await factory() if asyncio.iscoroutinefunction(factory) else factory()
+        value = factory()
+        if inspect.isawaitable(value):  # async factory, or a lambda returning a coroutine
+            value = await value
         await self.set(key, value, ttl)
         return value
 
     async def exists(self, key: str) -> bool:
         """Return True when the key is present in the cache."""
-        return await self._backend.get(key) is not None
+        return await self._backend.exists(key)
 
     async def health_check(self) -> bool:
         return await self._backend.ping()

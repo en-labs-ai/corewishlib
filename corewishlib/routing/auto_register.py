@@ -17,7 +17,9 @@ from fastapi import FastAPI, APIRouter
 from loguru import logger
 
 
-def register_routes(app: FastAPI, package_name: str, prefix: str = "", tags: Optional[list] = None):
+def register_routes(
+    app: FastAPI, package_name: str, prefix: str = "", tags: Optional[list] = None, strict: bool = False,
+):
     """
     Import all modules in *package_name* and register any `router` attribute found
     (APIRouter instances) on the FastAPI app.
@@ -27,9 +29,12 @@ def register_routes(app: FastAPI, package_name: str, prefix: str = "", tags: Opt
         package_name: Dotted package path to scan (e.g. "myapp.api.routes").
         prefix: URL prefix to add to all discovered routers.
         tags: Tags to add to all discovered routers.
+        strict: Re-raise import/registration errors instead of logging them.
+            Recommended: a module with a broken import should stop the app
+            from starting rather than silently drop its endpoints.
     """
     package = importlib.import_module(package_name)
-    for importer, module_name, is_pkg in pkgutil.walk_packages(
+    for _, module_name, _ in pkgutil.walk_packages(
         package.__path__, prefix=package.__name__ + "."
     ):
         try:
@@ -39,10 +44,12 @@ def register_routes(app: FastAPI, package_name: str, prefix: str = "", tags: Opt
                 app.include_router(router, prefix=prefix, tags=tags or [])
                 logger.info(f"Registered router from {module_name}")
         except Exception as e:
-            logger.error(f"Failed to register router from {module_name}: {e}")
+            if strict:
+                raise
+            logger.exception(f"Failed to register router from {module_name}: {e}")
 
 
-def register_websockets(app: FastAPI, package_name: str):
+def register_websockets(app: FastAPI, package_name: str, strict: bool = False):
     """
     Import all modules in *package_name* and call any `register(app)` function found.
     Use this for websocket endpoint modules that need to attach directly to the app.
@@ -50,9 +57,10 @@ def register_websockets(app: FastAPI, package_name: str):
     Args:
         app: FastAPI application.
         package_name: Dotted package path to scan (e.g. "myapp.api.websockets").
+        strict: Re-raise import/registration errors instead of logging them.
     """
     package = importlib.import_module(package_name)
-    for importer, module_name, is_pkg in pkgutil.walk_packages(
+    for _, module_name, _ in pkgutil.walk_packages(
         package.__path__, prefix=package.__name__ + "."
     ):
         try:
@@ -62,4 +70,6 @@ def register_websockets(app: FastAPI, package_name: str):
                 register_fn(app)
                 logger.info(f"Registered websocket from {module_name}")
         except Exception as e:
-            logger.error(f"Failed to register websocket from {module_name}: {e}")
+            if strict:
+                raise
+            logger.exception(f"Failed to register websocket from {module_name}: {e}")

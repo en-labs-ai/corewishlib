@@ -1,8 +1,13 @@
 """
-TracingMiddleware — injects trace context into every incoming HTTP request.
-Adds trace_id to response headers for client-side correlation.
+TracingMiddleware — one server span per incoming HTTP request.
 
-Requires ``starlette`` (installed via ``corewishlib[fastapi]``).
+- continues the caller's trace when the request carries W3C ``traceparent``
+  headers (so spans from several services join into one distributed trace)
+- records the response status and marks 5xx / unhandled exceptions as errors
+- adds the trace id to the response as ``X-Trace-Id`` for client-side correlation
+
+Requires ``starlette`` (installed via ``corewishlib[fastapi]``). Without the
+OpenTelemetry packages the middleware is a transparent no-op.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ except ImportError:
 
 class TracingMiddleware(BaseHTTPMiddleware):
     """
-    FastAPI/Starlette middleware that creates a root span per request
+    FastAPI/Starlette middleware that creates a server span per request
     and propagates trace context from incoming headers.
 
     Args:
@@ -41,27 +46,31 @@ class TracingMiddleware(BaseHTTPMiddleware):
         self._inject = inject_header
 
     async def dispatch(self, request: Request, call_next):
-        span_name = f"{request.method} {request.url.path}"
+        try:
+            from opentelemetry import trace as otel_trace
+            from opentelemetry.propagate import extract
+        except ImportError:
+            return await call_next(request)  # tracing not installed: do nothing
+
         tracer = get_tracer(self._tracer_name)
+        with tracer.start_as_current_span(
+            f"{request.method} {request.url.path}",
+            context=extract(request.headers),  # join the caller's trace, if any
+            kind=otel_trace.SpanKind.SERVER,
+        ) as span:
+            span.set_attribute("http.method", request.method)
+            span.set_attribute("http.url", str(request.url))
+            span.set_attribute("http.route", request.url.path)
 
-        with tracer.start_as_current_span(span_name) as span:
-            if span:
-                span.set_attribute("http.method", request.method)
-                span.set_attribute("http.url", str(request.url))
-                span.set_attribute("http.route", request.url.path)
-
+            # An exception escaping call_next is recorded on the span (and the
+            # span marked as failed) by start_as_current_span itself.
             response = await call_next(request)
 
-            if span and self._inject:
-                try:
-                    from opentelemetry import trace as otel_trace
-                    ctx = otel_trace.get_current_span().get_span_context()
-                    if ctx.is_valid:
-                        response.headers["X-Trace-Id"] = format(ctx.trace_id, "032x")
-                except Exception:
-                    pass
+            span.set_attribute("http.status_code", response.status_code)
+            if response.status_code >= 500:
+                span.set_status(otel_trace.Status(otel_trace.StatusCode.ERROR))
 
-            if span:
-                span.set_attribute("http.status_code", response.status_code)
-
+            ctx = span.get_span_context()
+            if self._inject and ctx.is_valid:
+                response.headers["X-Trace-Id"] = format(ctx.trace_id, "032x")
             return response

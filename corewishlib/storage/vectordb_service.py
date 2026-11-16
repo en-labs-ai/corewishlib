@@ -4,10 +4,35 @@ Generic vector database services.
 This module keeps backwards compatibility with the existing Milvus-oriented
 ``VectorDBService`` / ``VectorDBConfig`` API, while also adding first-class
 Weaviate support through a shared service interface.
+
+Usage:
+    service = VectorDBService(MilvusVectorDBConfig(collection_name="docs", dimension=768))
+    await service.insert(embeddings, extra_data={"title": titles})
+    matches = await service.search(query_embedding, limit=5)
+    await service.close()
+
+    # or as an async context manager (closes the connection on exit):
+    async with VectorDBService(WeaviateVectorDBConfig(collection_name="Docs")) as service:
+        ...
+
+The Milvus and Weaviate SDKs are synchronous. Every public method here runs
+the SDK call in a worker thread, so a slow search never blocks the event loop.
+(The constructor connects synchronously — create the service at startup, or
+wrap construction in ``asyncio.to_thread`` when the database may be slow to answer.)
+
+Error handling: by default a failed operation is logged and reported through
+the return value (``False`` / ``[]`` / ``None``), which cannot be told apart
+from "no matches". Set ``raise_on_error=True`` on the config to get the
+original exception instead — recommended for request handlers.
+
+Scores are backend-native: Milvus returns its metric value (for ``COSINE`` a
+similarity, higher is better); Weaviate returns a *distance* (lower is better)
+under both ``score`` and ``distance``.
 """
 
+import asyncio
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Union
 
 from loguru import logger
 
@@ -23,17 +48,28 @@ except ImportError:
 VectorLike = Union["np.ndarray", List[float], List[List[float]]]
 
 
+def _is_row(value: Any) -> bool:
+    """True when *value* is itself a vector (list, tuple or numpy row), not a scalar."""
+    if _np is not None and isinstance(value, _np.ndarray):
+        return True
+    return isinstance(value, (list, tuple))
+
+
 def _normalize_vectors(vectors: VectorLike) -> List[List[float]]:
-    """Normalize input vectors to a list of lists of floats."""
+    """Normalize input vectors to a list of lists of floats.
+
+    Accepts a 1-D/2-D numpy array, one flat vector, or a sequence of vectors
+    (lists, tuples or numpy rows).
+    """
     if _np is not None and isinstance(vectors, _np.ndarray):
         if vectors.ndim == 1:
             vectors = vectors.reshape(1, -1)
         return vectors.astype(float).tolist()
 
-    if not vectors:
+    if len(vectors) == 0:
         return []
 
-    if isinstance(vectors[0], list):
+    if _is_row(vectors[0]):
         return [[float(value) for value in row] for row in vectors]
 
     return [[float(value) for value in vectors]]
@@ -48,7 +84,7 @@ def _normalize_query_vector(query_vector: Union["np.ndarray", List[float]]) -> L
             query_vector = query_vector[0]
         return query_vector.astype(float).tolist()
 
-    if query_vector and isinstance(query_vector[0], list):
+    if len(query_vector) > 0 and _is_row(query_vector[0]):
         if len(query_vector) != 1:
             raise ValueError("query_vector must contain exactly one vector")
         query_vector = query_vector[0]
@@ -85,7 +121,15 @@ def _validate_extra_data(
 
 @dataclass
 class MilvusVectorDBConfig:
-    """Configuration for the Milvus vector database."""
+    """Configuration for the Milvus vector database.
+
+    Args:
+        flush_on_insert: Seal and persist the segment after every ``insert()``.
+            Safe default for small/occasional writes; set False for frequent
+            inserts (Milvus flushes on its own, and forcing it per call is slow
+            and creates many small segments).
+        raise_on_error: Raise instead of returning ``False``/``[]`` on failure.
+    """
 
     host: str = "localhost"
     port: int = 19530
@@ -101,11 +145,17 @@ class MilvusVectorDBConfig:
     id_field: str = "id"
     vector_field: str = "embedding"
     extra_fields: List[Dict[str, Any]] = field(default_factory=list)
+    flush_on_insert: bool = True
+    raise_on_error: bool = False
 
 
 @dataclass
 class WeaviateVectorDBConfig:
-    """Configuration for the Weaviate vector database."""
+    """Configuration for the Weaviate vector database.
+
+    Args:
+        raise_on_error: Raise instead of returning ``False``/``[]`` on failure.
+    """
 
     http_host: str = "localhost"
     http_port: int = 8080
@@ -122,13 +172,46 @@ class WeaviateVectorDBConfig:
     vector_field: str = "embedding"
     extra_fields: List[Dict[str, Any]] = field(default_factory=list)
     auto_create_collection: bool = True
+    raise_on_error: bool = False
 
 
 VectorDBConfig = MilvusVectorDBConfig
 
 
-class MilvusVectorDBService:
+class _VectorBackendBase:
+    """Shared plumbing: thread offloading, error policy, async context manager."""
+
+    _label = "VectorDB"
+    config: Any
+
+    async def _run(self, operation: str, func: Callable[[], Any], default: Any) -> Any:
+        """Run a blocking SDK call in a worker thread.
+
+        On failure: re-raise when ``config.raise_on_error`` is set, otherwise
+        log the error and return *default*.
+        """
+        try:
+            return await asyncio.to_thread(func)
+        except Exception as exc:
+            if getattr(self.config, "raise_on_error", False):
+                raise
+            logger.error(f"{self._label} {operation} failed: {exc}")
+            return default
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    async def close(self) -> None:  # overridden by backends
+        raise NotImplementedError
+
+
+class MilvusVectorDBService(_VectorBackendBase):
     """Async-friendly Milvus vector database service."""
+
+    _label = "Milvus"
 
     def __init__(self, config: MilvusVectorDBConfig):
         self.config = config
@@ -176,9 +259,12 @@ class MilvusVectorDBService:
         FieldSchema = self._milvus["FieldSchema"]
         CollectionSchema = self._milvus["CollectionSchema"]
         DataType = self._milvus["DataType"]
+        alias = self.config.alias
 
-        if utility.has_collection(self.config.collection_name):
-            self.collection = Collection(self.config.collection_name)
+        # `using=alias` everywhere: without it pymilvus silently talks to the
+        # "default" connection, which breaks services configured with another alias.
+        if utility.has_collection(self.config.collection_name, using=alias):
+            self.collection = Collection(self.config.collection_name, using=alias)
         else:
             fields = [
                 FieldSchema(
@@ -209,7 +295,7 @@ class MilvusVectorDBService:
                 fields,
                 description=f"{self.config.collection_name} vector collection",
             )
-            self.collection = Collection(self.config.collection_name, schema)
+            self.collection = Collection(self.config.collection_name, schema, using=alias)
             self.collection.create_index(
                 self.config.vector_field,
                 {
@@ -227,7 +313,8 @@ class MilvusVectorDBService:
         extra_data: Optional[Dict[str, List[Any]]] = None,
         ids: Optional[List[str]] = None,
     ) -> bool:
-        try:
+        """Insert vectors (plus their extra-field values). Returns True on success."""
+        def _insert() -> bool:
             if ids is not None:
                 logger.warning("MilvusVectorDBService ignores explicit ids because the primary key is auto-generated")
 
@@ -237,17 +324,19 @@ class MilvusVectorDBService:
                 extra_data,
                 len(vector_list),
             )
+            if not vector_list:
+                return True  # nothing to write
 
             data = [vector_list]
             for field_config in self.config.extra_fields:
                 data.append(validated_extra_data[field_config["name"]])
 
             self.collection.insert(data)
-            self.collection.flush()
+            if self.config.flush_on_insert:
+                self.collection.flush()
             return True
-        except Exception as exc:
-            logger.error(f"Failed to insert vectors into Milvus: {exc}")
-            return False
+
+        return await self._run("insert", _insert, False)
 
     async def search(
         self,
@@ -257,20 +346,21 @@ class MilvusVectorDBService:
         filter_expr: Optional[Any] = None,
         filters: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
-        try:
-            search_vector = _normalize_query_vector(query_vector)
-            if output_fields is None:
-                output_fields = [field["name"] for field in self.config.extra_fields]
+        """Nearest-neighbour search. Each match has the id, ``score`` and output fields."""
+        def _search() -> List[Dict[str, Any]]:
+            fields = output_fields
+            if fields is None:
+                fields = [extra["name"] for extra in self.config.extra_fields]
 
             kwargs = {
-                "data": [search_vector],
+                "data": [_normalize_query_vector(query_vector)],
                 "anns_field": self.config.vector_field,
                 "param": {
                     "metric_type": self.config.metric_type,
                     "params": self.config.search_params,
                 },
                 "limit": limit,
-                "output_fields": output_fields,
+                "output_fields": fields,
             }
             expr = filters if filters is not None else filter_expr
             if expr is not None:
@@ -283,27 +373,27 @@ class MilvusVectorDBService:
                     self.config.id_field: hit.id,
                     "score": float(hit.score),
                 }
-                for field_name in output_fields:
+                for field_name in fields:
                     entry[field_name] = hit.entity.get(field_name)
                 matches.append(entry)
             return matches
-        except Exception as exc:
-            logger.error(f"Milvus search failed: {exc}")
-            return []
+
+        return await self._run("search", _search, [])
 
     async def delete_by_expr(
         self,
         filter_expr: Any,
         filters: Optional[Any] = None,
     ) -> bool:
-        try:
+        """Delete every entity matching a boolean expression, e.g. ``'doc_id == "42"'``."""
+        def _delete() -> bool:
             expr = filters if filters is not None else filter_expr
             self.collection.delete(expr)
-            self.collection.flush()
+            if self.config.flush_on_insert:
+                self.collection.flush()
             return True
-        except Exception as exc:
-            logger.error(f"Milvus delete failed: {exc}")
-            return False
+
+        return await self._run("delete", _delete, False)
 
     async def query(
         self,
@@ -312,40 +402,52 @@ class MilvusVectorDBService:
         limit: Optional[int] = None,
         filters: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
-        try:
-            if output_fields is None:
-                output_fields = [self.config.id_field] + [
-                    field["name"] for field in self.config.extra_fields
-                ]
+        """Scalar (non-vector) query by expression."""
+        def _query() -> List[Dict[str, Any]]:
+            fields = output_fields
+            if fields is None:
+                fields = [self.config.id_field] + [extra["name"] for extra in self.config.extra_fields]
             kwargs = {
                 "expr": filters if filters is not None else filter_expr,
-                "output_fields": output_fields,
+                "output_fields": fields,
             }
             if limit is not None:
                 kwargs["limit"] = limit
             return self.collection.query(**kwargs)
-        except Exception as exc:
-            logger.error(f"Milvus query failed: {exc}")
-            return []
+
+        return await self._run("query", _query, [])
+
+    async def count(self) -> Optional[int]:
+        """Number of entities in the collection (``None`` on failure).
+
+        Milvus counts flushed segments, so very recent inserts may be missing
+        when ``flush_on_insert`` is off.
+        """
+        return await self._run("count", lambda: int(self.collection.num_entities), None)
 
     async def health_check(self) -> Dict[str, Any]:
-        try:
+        def _check() -> Dict[str, Any]:
             if not self._milvus["connections"].has_connection(self.config.alias):
                 return {"status": "unhealthy", "message": "No connection"}
             _ = self.collection.num_entities
             return {"status": "healthy", "collection": self.config.collection_name}
+
+        try:
+            return await asyncio.to_thread(_check)
         except Exception as exc:
             return {"status": "unhealthy", "message": str(exc)}
 
     async def close(self):
         try:
-            self._milvus["connections"].disconnect(self.config.alias)
+            await asyncio.to_thread(self._milvus["connections"].disconnect, self.config.alias)
         except Exception as exc:
             logger.error(f"Error closing Milvus: {exc}")
 
 
-class WeaviateVectorDBService:
+class WeaviateVectorDBService(_VectorBackendBase):
     """Async-friendly Weaviate vector database service using the v4 client."""
+
+    _label = "Weaviate"
 
     _DATA_TYPE_MAP = {
         "text": "TEXT",
@@ -374,9 +476,14 @@ class WeaviateVectorDBService:
         self.collection = None
         self._weaviate = self._import_weaviate()
         self._connect()
-        if self.config.auto_create_collection:
-            self._create_collection_if_missing()
-        self.collection = self.client.collections.use(self.config.collection_name)
+        try:
+            if self.config.auto_create_collection:
+                self._create_collection_if_missing()
+            self.collection = self.client.collections.use(self.config.collection_name)
+        except Exception:
+            # Do not leak the open connection when setup fails after connecting.
+            self.client.close()
+            raise
 
     def _import_weaviate(self):
         try:
@@ -454,7 +561,8 @@ class WeaviateVectorDBService:
         extra_data: Optional[Dict[str, List[Any]]] = None,
         ids: Optional[List[str]] = None,
     ) -> bool:
-        try:
+        """Insert vectors (plus their extra-field values). Returns True on success."""
+        def _insert() -> bool:
             vector_list = _normalize_vectors(vectors)
             validated_extra_data = _validate_extra_data(
                 self.config.extra_fields,
@@ -464,6 +572,8 @@ class WeaviateVectorDBService:
 
             if ids is not None and len(ids) != len(vector_list):
                 raise ValueError("ids length must match the number of vectors")
+            if not vector_list:
+                return True  # nothing to write
 
             batch_size = max(1, self.config.batch_size)
             with self.collection.batch.fixed_size(batch_size=batch_size) as batch:
@@ -482,13 +592,11 @@ class WeaviateVectorDBService:
 
             failed_objects = getattr(self.collection.batch, "failed_objects", None)
             if failed_objects:
-                logger.error(f"Weaviate batch insert failed for {len(failed_objects)} object(s)")
-                return False
-
+                # A partial failure must not look like success.
+                raise RuntimeError(f"batch insert failed for {len(failed_objects)} object(s)")
             return True
-        except Exception as exc:
-            logger.error(f"Failed to insert vectors into Weaviate: {exc}")
-            return False
+
+        return await self._run("insert", _insert, False)
 
     async def search(
         self,
@@ -498,15 +606,17 @@ class WeaviateVectorDBService:
         filter_expr: Optional[Any] = None,
         filters: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
-        try:
-            if output_fields is None:
-                output_fields = [field["name"] for field in self.config.extra_fields]
+        """Nearest-neighbour search. ``score``/``distance`` hold the vector distance (lower is closer)."""
+        def _search() -> List[Dict[str, Any]]:
+            fields = output_fields
+            if fields is None:
+                fields = [extra["name"] for extra in self.config.extra_fields]
 
             response = self.collection.query.near_vector(
                 near_vector=_normalize_query_vector(query_vector),
                 limit=limit,
                 filters=filters if filters is not None else filter_expr,
-                return_properties=output_fields,
+                return_properties=fields,
                 return_metadata=self._weaviate["MetadataQuery"](distance=True),
             )
 
@@ -518,27 +628,26 @@ class WeaviateVectorDBService:
                     "score": float(distance) if distance is not None else None,
                     "distance": float(distance) if distance is not None else None,
                 }
-                for field_name in output_fields:
+                for field_name in fields:
                     entry[field_name] = obj.properties.get(field_name)
                 matches.append(entry)
             return matches
-        except Exception as exc:
-            logger.error(f"Weaviate search failed: {exc}")
-            return []
+
+        return await self._run("search", _search, [])
 
     async def delete_by_expr(
         self,
         filter_expr: Any,
         filters: Optional[Any] = None,
     ) -> bool:
-        try:
+        """Delete every object matching a ``weaviate.classes.query.Filter``."""
+        def _delete() -> bool:
             self.collection.data.delete_many(
                 where=filters if filters is not None else filter_expr
             )
             return True
-        except Exception as exc:
-            logger.error(f"Weaviate delete failed: {exc}")
-            return False
+
+        return await self._run("delete", _delete, False)
 
     async def query(
         self,
@@ -547,7 +656,8 @@ class WeaviateVectorDBService:
         limit: Optional[int] = None,
         filters: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
-        try:
+        """Fetch objects by filter (no vector search)."""
+        def _query() -> List[Dict[str, Any]]:
             response = self.collection.query.fetch_objects(
                 filters=filters if filters is not None else filter_expr,
                 limit=limit,
@@ -560,13 +670,19 @@ class WeaviateVectorDBService:
                 row[self.config.id_field] = str(obj.uuid)
                 rows.append(row)
             return rows
-        except Exception as exc:
-            logger.error(f"Weaviate query failed: {exc}")
-            return []
+
+        return await self._run("query", _query, [])
+
+    async def count(self) -> Optional[int]:
+        """Number of objects in the collection (``None`` on failure)."""
+        def _count() -> int:
+            return int(self.collection.aggregate.over_all(total_count=True).total_count)
+
+        return await self._run("count", _count, None)
 
     async def health_check(self) -> Dict[str, Any]:
         try:
-            if not self.client.is_ready():
+            if not await asyncio.to_thread(self.client.is_ready):
                 return {"status": "unhealthy", "message": "Client is not ready"}
             return {"status": "healthy", "collection": self.config.collection_name}
         except Exception as exc:
@@ -575,7 +691,7 @@ class WeaviateVectorDBService:
     async def close(self):
         try:
             if self.client is not None:
-                self.client.close()
+                await asyncio.to_thread(self.client.close)
         except Exception as exc:
             logger.error(f"Error closing Weaviate client: {exc}")
 
@@ -590,6 +706,7 @@ class VectorDBService:
 
     New usage:
     - ``VectorDBService(WeaviateVectorDBConfig(...))`` creates a Weaviate-backed service.
+    - ``async with VectorDBService(config) as service: ...`` closes it on exit.
     """
 
     def __init__(self, config: Union[MilvusVectorDBConfig, WeaviateVectorDBConfig]):
@@ -644,11 +761,24 @@ class VectorDBService:
             filters=filters,
         )
 
+    async def count(self) -> Optional[int]:
+        return await self._backend.count()
+
     async def health_check(self) -> Dict[str, Any]:
         return await self._backend.health_check()
 
     async def close(self):
         await self._backend.close()
 
+    async def __aenter__(self) -> "VectorDBService":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
     def __getattr__(self, item: str) -> Any:
+        # Only reached for attributes not found normally. Guard `_backend`
+        # itself, otherwise a failed __init__ would recurse forever here.
+        if item == "_backend":
+            raise AttributeError(item)
         return getattr(self._backend, item)

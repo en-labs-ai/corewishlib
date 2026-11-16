@@ -13,6 +13,7 @@ from corewishlib.middlewares.health import HealthCheckMiddleware
 from corewishlib.middlewares.logging import LoggingMiddleware
 from corewishlib.middlewares.rate_limit import RateLimitMiddleware
 from corewishlib.middlewares.request_id import RequestIDMiddleware
+from corewishlib.middlewares.security_headers import SecurityHeadersMiddleware
 
 
 class MiddlewareStack:
@@ -45,6 +46,8 @@ class MiddlewareStack:
         compression: bool = False, compression_min_size: int = 500,
         # Request ID / correlation
         request_id: bool = True, request_id_header: str = "X-Request-ID",
+        # Security headers (nosniff, frame deny, ...; HSTS only when asked)
+        security_headers: bool = False, hsts: bool = False,
     ):
         """Apply middlewares in correct order (outermost -> innermost)."""
 
@@ -67,6 +70,8 @@ class MiddlewareStack:
         if health:
             app.add_middleware(HealthCheckMiddleware, path=health_path,
                                service_name=service_name, version=service_version)
+        if security_headers:
+            app.add_middleware(SecurityHeadersMiddleware, hsts=hsts)
         if request_id:
             # Added last so it is outermost: every response (including health
             # and error responses) carries the correlation header.

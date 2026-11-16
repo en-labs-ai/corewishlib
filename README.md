@@ -1,6 +1,6 @@
 # corewishlib
 
-`corewishlib` is a modular Python library for backend and microservice projects. It groups together common building blocks such as settings loading, structured exceptions, FastAPI middlewares, SQLAlchemy helpers, RabbitMQ and Redis utilities, MinIO storage, Milvus vector search, resilience primitives, caching, domain events, pagination, distributed tracing, deep health checks, Kubernetes/Helm generation, and small operational utilities.
+`corewishlib` is a modular Python library for backend and microservice projects. It groups together common building blocks such as settings loading, structured exceptions, FastAPI middlewares, SQLAlchemy helpers, RabbitMQ and Redis utilities, MinIO storage, Milvus vector search, resilience primitives, caching, domain events, pagination, distributed tracing, deep health checks, Kubernetes/Helm generation, LLM tool calling and agents (Claude, OpenAI-compatible servers, LangGraph), and small operational utilities.
 
 The package is intentionally split into focused modules, so you can install only what you need and import only the pieces your service uses.
 
@@ -24,8 +24,10 @@ The package is intentionally split into focused modules, so you can install only
   - [Health](#health)
   - [Tracing](#tracing)
   - [Kubernetes](#kubernetes)
+  - [AI: Tool Calling and Agents](#ai-tool-calling-and-agents)
 - [Optional Dependency Map](#optional-dependency-map)
 - [Practical Notes](#practical-notes)
+- [Development](#development)
 - [Requirements](#requirements)
 - [License](#license)
 
@@ -36,13 +38,13 @@ The package is intentionally split into focused modules, so you can install only
 - `exceptions`: reusable application and HTTP-style exceptions
 - `responses`: Pydantic response models and helpers for API endpoints
 - `auth`: JWT management and password hashing helpers
-- `database`: SQLAlchemy engine/session helpers, base models, mixins, and repository pattern
+- `database`: SQLAlchemy engine/session helpers, base models, mixins, and repository pattern — sync (`RepositoryBase`, `session_scope`) and async (`AsyncRepositoryBase`, `UnitOfWork`)
 - `messaging.rabbitmq`: RabbitMQ publisher, consumer base class, and settings DTO
 - `messaging.redis`: Redis Sentinel helpers, Pub/Sub manager, and scan helpers
 - `storage`: async MinIO service, sync MinIO service, and generic vector database wrappers for Milvus and Weaviate
-- `middlewares`: FastAPI/Starlette middlewares for auth, CORS, compression, logging, health, rate limiting, request-id correlation, and exception handling
-- `resilience`: backoff decorator, circuit breaker, and retry queue
-- `crypto`: AES encryption helper
+- `middlewares`: FastAPI/Starlette middlewares for auth, CORS, compression, logging, health, rate limiting, request-id correlation, security headers, and exception handling
+- `resilience`: retry with jittered backoff, a three-state circuit breaker (`CircuitBreakerPolicy`), `with_timeout`, a connection health-checker, and a retry queue
+- `crypto`: AES-256-GCM authenticated encryption (`AESGCMCipher`) plus the legacy CBC helper
 - `process`: multiprocessing manager and health tracker
 - `profiler`: lightweight timing and memory profiling
 - `routing`: automatic FastAPI router and websocket registration
@@ -62,6 +64,7 @@ The package is intentionally split into focused modules, so you can install only
 - `health`: pluggable deep health probe system — database, Redis, HTTP, and RabbitMQ probes with `HealthChecker`
 - `tracing`: OpenTelemetry distributed tracing with `@traced` decorator, `TracingMiddleware`, and `setup_tracing`
 - `kubernetes`: Kubernetes manifest and Helm chart generator from a single `ServiceConfig` dataclass
+- `ai`: `@tool` function calling, a provider-neutral `Agent` loop, Claude and OpenAI-compatible model adapters, and LangGraph agents built from the same tools
 
 ## Installation
 
@@ -83,6 +86,7 @@ Install extras only for the modules you plan to use:
 ```bash
 pip install corewishlib[fastapi]
 pip install corewishlib[database]
+pip install corewishlib[database-async]   # AsyncRepositoryBase / UnitOfWork
 pip install corewishlib[postgres]
 pip install corewishlib[rabbitmq]
 pip install corewishlib[redis]
@@ -98,8 +102,13 @@ pip install corewishlib[compression]
 pip install corewishlib[tracing]
 pip install corewishlib[kubernetes]
 pip install corewishlib[health]
+pip install corewishlib[ai]               # Claude (anthropic SDK)
+pip install corewishlib[ai-openai]        # OpenAI and OpenAI-compatible servers
+pip install corewishlib[langgraph]        # LangGraph agents
 pip install corewishlib[all]
 ```
+
+The `ai` and `langgraph` extras need Python 3.10+ (a requirement of those SDKs); everything else runs on 3.9+.
 
 ## Project Generator
 
@@ -124,6 +133,7 @@ corewishlib-api create my_service --no-tracing
 corewishlib-api create my_service --minimal
 corewishlib-api create my_service --api-only
 corewishlib-api create my_service --worker
+corewishlib-api create my_service --api-only --ai
 ```
 
 The generator is full-featured by default. The CLI flags are subtractive, so options like `--no-auth`, `--no-persistence`, `--no-redis`, `--no-rabbitmq`, `--no-minio`, `--no-vectordb`, `--no-consul`, `--no-opensearch`, and `--no-tracing` remove those parts from the scaffold instead of enabling them.
@@ -134,7 +144,9 @@ Preset shortcuts are also available:
 - `--api-only`: keeps auth and persistence, removes optional integrations
 - `--worker`: keeps persistence plus Redis/RabbitMQ, removes auth-facing and non-worker integrations
 
-The generated template is intentionally backend-focused and excludes AI-specific code. It includes:
+The one additive flag is `--ai`: it adds an AI assistant feature slice — a `POST /assistant/ask` endpoint backed by a tool-calling agent (`corewishlib.ai`) whose tools go through the same repository ports as the rest of the application. It works with Claude or any OpenAI-compatible model (chosen in `.env`), stays disabled until `ENABLE_AI=true`, and its tests script the model so they never call a real provider. It combines with any preset.
+
+Without `--ai` the generated template is purely backend-focused and contains no AI code. It includes:
 
 - onion architecture with `domain`, `application`, `infrastructure`, and `api`
 - CQRS application layer grouped per entity (`application/<entity>/commands` and `application/<entity>/queries`), one handler per use case, dispatched through `corewishlib.cqrs.Mediator`
@@ -142,8 +154,8 @@ The generated template is intentionally backend-focused and excludes AI-specific
 - .NET-style service ports: interfaces in `application/common`, concrete adapters in `infrastructure/services` (with an `IEmailSender` example)
 - a `src`-layout project structure with comments and docstrings throughout
 - a FastAPI app factory with OpenTelemetry tracing bootstrap in the lifespan
-- `corewishlib` middleware stack, including `X-Request-ID` correlation on every response
-- automatic route and websocket registration
+- `corewishlib` middleware stack, including `X-Request-ID` correlation and baseline security headers on every response
+- automatic route and websocket registration (strict: a route module that fails to import stops startup)
 - relational DB setup in modern SQLAlchemy 2.0 style (`DeclarativeBase`, `Mapped`, `select()`)
 - JWT auth with register/login/refresh/logout/current-user endpoints
 - Alembic migrations and seed command scaffold
@@ -152,7 +164,7 @@ The generated template is intentionally backend-focused and excludes AI-specific
 - example domain entities, repository contracts, DTOs, and command/query handlers
 - in-process domain event bus (`EventBus`) in every generated container
 - a ready-to-run pytest suite (isolated test client, throwaway SQLite database)
-- `ruff` and `pytest` configuration plus a `dev` extra (`pip install -e .[dev]`)
+- `ruff` and `pytest` configuration plus a `dev` extra (`pip install -e .[dev]`); the scaffold passes its own `ruff check` and `pytest` out of the box
 - a feature-aware `README.md` documenting structure, endpoints, and commands
 - optional integration bootstrap modules for Redis, RabbitMQ, MinIO, vector DB, Consul, and OpenSearch
 - vector DB bootstrap that supports both Milvus and Weaviate
@@ -440,6 +452,8 @@ That makes them a good fit for the built-in exception middleware.
 
 If you install `corewishlib[fastapi]`, the `responses` module gives you Pydantic response models plus small helper constructors.
 
+`DataResponse`, `ListResponse` and `PaginatedResponse` are generic: `response_model=DataResponse[UserDTO]` documents the payload type in OpenAPI and validates it, while the bare class (`DataResponse`) keeps accepting any payload.
+
 ```python
 from corewishlib.responses import (
     BaseResponse,
@@ -636,6 +650,44 @@ repo.mark_processing(job_id, True)
 repo.update_status(job_id, is_finished=False, success=False, error_message="temporary error")
 retryable = repo.get_failed_for_retry()
 ```
+
+#### Session Scope
+
+```python
+from corewishlib.database import create_session_factory, session_scope, RepositoryBase
+
+SessionLocal = create_session_factory(DATABASE_URL)        # one per application
+
+with session_scope(SessionLocal) as session:                # commit on success, rollback on error, always closed
+    users = RepositoryBase(session, User, auto_commit=False) # several writes, one transaction
+    users.add(User(name="Ada"))
+    users.add(User(name="Grace"))
+```
+
+`RepositoryBase` commits after each write by default; `auto_commit=False` only flushes so the surrounding scope decides. A failed commit always rolls the session back, so it stays usable.
+
+#### Async Repository and Unit of Work
+
+Install `corewishlib[database-async]` plus an async driver (`asyncpg`, `aiosqlite`, ...).
+
+```python
+from corewishlib.database import AsyncRepositoryBase, UnitOfWork, create_async_session_factory
+
+SessionLocal = create_async_session_factory("postgresql+asyncpg://user:pass@localhost/appdb")
+
+class UserRepository(AsyncRepositoryBase[User]):
+    model_class = User
+
+    async def get_by_email(self, email: str) -> User | None:
+        return await self.first_by(email=email)
+
+async with UnitOfWork(SessionLocal) as uow:
+    users = uow.repository(UserRepository)
+    await users.add(User(email="ada@example.com"))
+    await uow.commit()      # nothing is persisted without this; leaving the block rolls back
+```
+
+Async repositories never commit themselves (they only flush), so any number of repositories can share one atomic transaction — the EF Core `DbContext.SaveChangesAsync()` model. For a single repository, `async with async_session_scope(SessionLocal) as session:` commits on exit.
 
 #### Migrations and Seeding
 
@@ -934,12 +986,23 @@ results = await db.search(
 
 rows = await db.query('category == "books"', output_fields=["id", "product_id"])
 await db.delete_by_expr('category == "books"')
+total = await db.count()
 health = await db.health_check()
 await db.close()
 ```
 
+Behavior shared by both backends:
+
+- the Milvus and Weaviate SDKs are synchronous; every method runs its SDK call in a worker thread, so a slow search never blocks the event loop
+- by default a failed operation is logged and reported through the return value (`False` / `[]` / `None`), which looks the same as "no matches". Set `raise_on_error=True` on the config to get the original exception instead — recommended in request handlers
+- vectors may be a numpy array, one flat list, or a list of lists / tuples / numpy rows
+- `async with VectorDBService(config) as db:` closes the connection on exit
+- the storage package imports each backend lazily, so `corewishlib[vectordb]` does not require `minio` (and vice versa)
+
 Milvus notes:
 
+- `flush_on_insert=True` (default) persists after every `insert()`; set it to False for frequent writes — forcing a flush per call is slow and creates many small segments
+- a non-default connection `alias` is honoured for the collection as well as the connection
 - extra field definitions are passed directly into `FieldSchema`
 - `dtype` values should be valid `pymilvus.DataType` constants
 - `insert()` requires data for every configured extra field
@@ -1013,7 +1076,8 @@ Weaviate notes:
 - the collection is created automatically with self-provided vectors by default
 - for Weaviate, pass official `Filter` objects through the `filters=` argument on `search()`, `query()`, and `delete_by_expr()`
 - `extra_fields` accept simple strings such as `"text"`, `"int"`, `"number"`, `"bool"`, and their array variants
-- Weaviate search results include both `score` and `distance`, where `score` is the backend distance value for consistency with the generic return shape
+- Weaviate search results include both `score` and `distance`; both hold the vector *distance* (lower is closer), whereas Milvus `score` is its metric value (for `COSINE`, higher is closer) — do not compare scores across backends
+- a partially failed batch insert is reported as a failure, never as success
 
 #### Generic Usage Pattern
 
@@ -1057,6 +1121,8 @@ MiddlewareStack.apply(
     rate_limit_rpm=120,
     compression=True,
     compression_min_size=1024,
+    security_headers=True,   # nosniff, frame-deny, no-referrer, CORP
+    hsts=False,              # set True only when always served over HTTPS
 )
 ```
 
@@ -1072,6 +1138,7 @@ from corewishlib.middlewares import (
     LoggingMiddleware,
     RateLimitMiddleware,
     RequestIDMiddleware,
+    SecurityHeadersMiddleware,
 )
 
 app.add_middleware(HealthCheckMiddleware, path="/health", service_name="orders-api", version="1.0.0")
@@ -1082,16 +1149,19 @@ app.add_middleware(AuthMiddleware, api_keys=["secret-key"])
 app.add_middleware(RateLimitMiddleware, requests_per_minute=60)
 app.add_middleware(CompressionMiddleware, minimum_size=500)
 app.add_middleware(RequestIDMiddleware)
+app.add_middleware(SecurityHeadersMiddleware, hsts=True)
 ```
 
 Middleware behavior summary:
 
-- `AuthMiddleware`: accepts API key from configured header, `Authorization: Bearer ...`, or `api_key` query parameter
+- `AuthMiddleware`: accepts API key from configured header, `Authorization: Bearer ...`, or `api_key` query parameter; keys are compared in constant time
+- `CORSMiddleware`: Starlette's spec-compliant implementation with corewishlib's defaults — origins that are not allowed get no CORS headers, preflights are answered correctly, and `Vary: Origin` is set
 - `HealthCheckMiddleware`: intercepts the health path and returns service metadata with uptime
-- `RateLimitMiddleware`: in-memory token bucket per client IP with idle-bucket eviction and a `Retry-After` header on 429
+- `RateLimitMiddleware`: in-memory token bucket per client IP with idle-bucket eviction, `X-RateLimit-*` headers, and `Retry-After` on 429. Pass `key_func=lambda request: ...` to limit per API key/user, or `trust_forwarded_for=True` behind a proxy you control
 - `CompressionMiddleware`: prefers Brotli when accepted, falls back to gzip
-- `ExceptionHandlerMiddleware`: converts common exceptions into structured JSON responses (custom handlers may be sync or async)
+- `ExceptionHandlerMiddleware`: converts common exceptions into structured JSON responses (custom handlers may be sync or async). Bodies include `request_id` and, for exceptions carrying structured details (e.g. `ValidationException(errors=[...])`), an `errors` list. Unhandled exceptions are logged with their traceback; the response only reveals details when `debug=True`
 - `RequestIDMiddleware`: reuses or generates an `X-Request-ID` per request, echoes it on the response, and exposes it anywhere in the call stack
+- `SecurityHeadersMiddleware`: adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`, and optionally HSTS / a CSP
 
 #### Request ID / Correlation
 
@@ -1105,7 +1175,7 @@ async def charge_order(order_id: str):
     logger.info(f"[{get_request_id()}] charging order {order_id}")
 ```
 
-Incoming `X-Request-ID` headers are propagated unchanged, so correlation IDs survive across service hops.
+Well-formed incoming `X-Request-ID` headers are propagated unchanged, so correlation IDs survive across service hops. Values that are too long or contain unexpected characters are replaced with a fresh UUID (they would otherwise flow into logs and response headers).
 
 ### Resilience
 
@@ -1129,12 +1199,36 @@ from corewishlib.resilience import retry_with_backoff
 def flaky_sync():
     ...
 
-@retry_with_backoff(max_retries=5, base=2, max_wait=60)
+@retry_with_backoff(max_retries=5, base=2, max_wait=60, exceptions=(ConnectionError, TimeoutError))
 async def flaky_async():
     ...
 ```
 
-#### Circuit Breaker
+Waits use full jitter by default (`jitter=True`): each delay is random within the exponential window, so many clients that failed together do not retry in lockstep. Narrow `exceptions` to transient failures and only retry idempotent operations.
+
+#### Circuit Breaker Policy
+
+`CircuitBreakerPolicy` is the classic three-state breaker (closed → open → half-open), usable as a decorator on sync or async functions. After `failure_threshold` consecutive failures it fails fast with `CircuitOpenError` instead of calling the dependency; after `recovery_timeout` seconds one trial call decides whether it closes again.
+
+```python
+from corewishlib.resilience import CircuitBreakerPolicy, CircuitOpenError, with_timeout
+
+payments = CircuitBreakerPolicy(name="payments", failure_threshold=5, recovery_timeout=30)
+
+@payments
+@with_timeout(3)                 # cancel calls slower than 3 seconds
+async def charge(order_id: str) -> dict:
+    return await payment_api.charge(order_id)
+
+try:
+    await charge("42")
+except CircuitOpenError as exc:
+    ...  # fail fast / fallback; exc.retry_after tells when a retry makes sense
+```
+
+#### Connection Health Checker
+
+`CircuitBreaker` (the original class) keeps one connection healthy by reconnecting on demand:
 
 ```python
 from corewishlib.resilience import CircuitBreaker
@@ -1177,19 +1271,24 @@ print(queue.size)
 Install `corewishlib[crypto]`.
 
 ```python
-from corewishlib.crypto import AESCipher
+from corewishlib.crypto import AESGCMCipher
 
-cipher = AESCipher("very-secret-passphrase")
+cipher = AESGCMCipher("very-secret-passphrase")
 
-encrypted = cipher.encrypt("sensitive text")
-decrypted = cipher.decrypt(encrypted)
+token = cipher.encrypt("sensitive text")
+plaintext = cipher.decrypt(token)          # raises ValueError if the token was modified
+
+# Optionally bind a ciphertext to its context (not secret, but must match on decrypt):
+token = cipher.encrypt("4111-1111", associated_data="user:42")
+cipher.decrypt(token, associated_data="user:42")
 ```
 
 Implementation notes:
 
-- the provided key string is hashed with SHA-256
-- AES mode is CBC
-- the IV is random and prepended to the ciphertext before base64 encoding
+- `AESGCMCipher` is AES-256-GCM: authenticated encryption, so tampered or truncated ciphertext is rejected. Use it for new data
+- token format: `base64(nonce[12] + tag[16] + ciphertext)`, with a fresh random nonce per call
+- the provided key string is hashed with SHA-256 to derive the 256-bit key
+- `AESCipher` (AES-CBC, random IV prepended) is kept so existing data stays readable; CBC provides confidentiality only, so prefer GCM going forward
 
 ### Process Management
 
@@ -1555,7 +1654,19 @@ backend = MemoryBackend()
 @cached(backend=backend, ttl=60)
 async def get_product(product_id: str) -> dict:
     return await db.fetch_product(product_id)
+
+await get_product("42")               # miss -> runs the function
+await get_product("42")               # hit
+await get_product.invalidate("42")    # drop exactly that entry
+await get_product.invalidate_all()    # drop every entry of this function
 ```
+
+Notes:
+
+- concurrent calls for the same key wait for the first one instead of all hitting the database (stampede protection, per process)
+- keys look like `cwl:<module>.<qualname>:<args-hash>`; on methods `self` is ignored, so instances share entries
+- `None` results are not cached
+- `MemoryBackend(max_size=10_000)` bounds memory by evicting the oldest entries
 
 #### @invalidates decorator
 
@@ -1564,7 +1675,7 @@ from corewishlib.cache import invalidates, MemoryBackend
 
 backend = MemoryBackend()
 
-@invalidates(backend=backend, pattern="cwl:get_product:*")
+@invalidates(backend=backend, pattern="cwl:myapp.products.get_product:*")
 async def update_product(product_id: str, data: dict) -> None:
     await db.update_product(product_id, data)
 ```
@@ -1578,6 +1689,8 @@ from corewishlib.cache import CacheService, RedisBackend
 client = aioredis.from_url("redis://localhost:6379")
 cache = CacheService(RedisBackend(client, key_prefix="myapp:"), default_ttl=600)
 ```
+
+Values are pickled by default so any Python object can be cached — only do that with a Redis you trust, since whoever can write to it can run code in your service. `RedisBackend(client, serializer="json")` stores JSON instead. Pattern deletes use `SCAN` (never the blocking `KEYS`), and a Redis outage degrades to cache misses rather than errors.
 
 ---
 
@@ -1715,7 +1828,17 @@ Available rules: `not_none`, `not_empty`, `min_length`, `max_length`, `matches(p
 
 ```python
 mediator.register_package("myapp.application", services={...})   # discovers handlers AND validators
-mediator.add_behavior(ValidationBehavior(mediator.validators))    # raises ValidationException (422) on the first invalid message
+mediator.add_behavior(ValidationBehavior(mediator.validators))    # raises ValidationException (422) for an invalid message
+```
+
+The exception carries every failure as `errors=[{"field": ..., "message": ...}]`, which `ExceptionHandlerMiddleware` returns in the response body.
+
+Available rules: `not_none`, `not_empty`, `min_length`, `max_length`, `matches`, `email`, `greater_than`, `greater_than_or_equal`, `less_than`, `less_than_or_equal`, `between`, `is_in`, `must`, plus `.when(condition)` for conditional rules and `validator.validate_and_raise(instance)` (FluentValidation's `ValidateAndThrow`):
+
+```python
+self.rule_for("quantity", lambda c: c.quantity).between(1, 100)
+self.rule_for("currency", lambda c: c.currency).is_in(["USD", "EUR", "TRY"])
+self.rule_for("phone", lambda c: c.phone).not_empty().when(lambda c: c.express)   # only for express orders
 ```
 
 Rules are declared once (typically in `__init__`) and `validate()` only replays that fixed list — a validator instance is cheap to reuse across every request, and `mediator.validators` is the same dict object `register_package()` mutated, so behavior order relative to registration doesn't matter.
@@ -2032,11 +2155,26 @@ chart_path = gen.generate(output_dir="./charts")
 # Creates: ./charts/user-service/
 #   Chart.yaml
 #   values.yaml
+#   templates/_helpers.tpl
 #   templates/deployment.yaml
 #   templates/service.yaml
-#   templates/hpa.yaml
-#   templates/_helpers.tpl
+#   templates/hpa.yaml        (rendered when autoscaling.enabled)
+#   templates/ingress.yaml    (rendered when ingress.enabled)
 ```
+
+The chart is genuinely templated: everything from `ServiceConfig` is written to `values.yaml` and the templates read it from `.Values`, so one generated chart serves every environment:
+
+```bash
+helm lint ./charts/user-service
+helm install user-service ./charts/user-service --namespace prod \
+    --set image.tag=1.4.2 --set replicaCount=4 --set ingress.enabled=true --set ingress.host=api.example.com
+```
+
+- resources are created in the release namespace (`--namespace`); their name is the chart name unless `fullnameOverride` is set
+- the selector is only `app: <name>`, so upgrading `image.tag` never touches the immutable Deployment selector
+- `replicas` is omitted while the HPA is enabled, so `helm upgrade` does not fight the autoscaler
+- `env` (plain values), `secretEnv` (keys read from `secretName`, default `<name>-secret`) and `configMapName` cover configuration
+- `gen.generate(output_dir, chart_version="1.2.0")` sets the chart's own version; `appVersion` is the image tag
 
 #### Resource tuning
 
@@ -2059,6 +2197,118 @@ config = ServiceConfig(
 
 ---
 
+### AI: Tool Calling and Agents
+
+`corewishlib.ai` lets a backend service expose its own functions to an LLM and run tool-calling agents, without tying application code to one provider.
+
+| Piece | What it does |
+| --- | --- |
+| `@tool` / `ToolRegistry` | describe a Python function once (signature + docstring → JSON Schema) and export it to Anthropic, OpenAI-compatible, or LangChain format |
+| `AnthropicChatModel` | Claude via the official `anthropic` SDK (`corewishlib[ai]`) |
+| `OpenAIChatModel` | OpenAI and any OpenAI-compatible server — vLLM, Ollama, a gateway — via `base_url` (`corewishlib[ai-openai]`) |
+| `Agent` | a small provider-neutral loop: call model → run requested tools → feed results back → repeat |
+| `create_langgraph_agent` | the same tools as a LangGraph graph, for checkpointing, human-in-the-loop, and custom workflows (`corewishlib[langgraph]`) |
+| `ScriptedChatModel` | a deterministic model for tests — no network, no API key |
+
+#### Define tools
+
+```python
+from corewishlib.ai import ToolError, tool
+
+@tool
+async def get_order_status(order_id: str, context: dict) -> dict:
+    """Look up the current status of an order.
+
+    Args:
+        order_id: The order's public id, e.g. "ORD-1042".
+    """
+    order = await orders.get(order_id, tenant_id=context["tenant_id"])
+    if order is None:
+        raise ToolError(f"No order with id {order_id}")   # sent back to the model as an error
+    return {"order_id": order.id, "status": order.status}
+```
+
+- the docstring is the model's only documentation: say what the tool returns and when to use it
+- a parameter named `context` is never shown to the model; it is filled from `agent.run(..., context=...)`. Use it for trusted per-request data (current user, tenant, db session) so the model can never choose whose data it reads
+- type hints drive the schema: `str`/`int`/`float`/`bool`, `Optional`, `list[...]`, `Literal`, `Enum`, and pydantic models are supported
+- sync functions work too (they run in a worker thread); `@tool(timeout=10)` bounds a slow call
+- any exception becomes an error result the model can read; the agent loop keeps going
+
+#### Run an agent
+
+```python
+from corewishlib.ai import Agent, AnthropicChatModel
+
+agent = Agent(
+    model=AnthropicChatModel(),                  # claude-opus-5-5; reads ANTHROPIC_API_KEY
+    tools=[get_order_status],
+    system_prompt="You are a support assistant for an online shop.",
+    max_iterations=10,                            # safety net against endless tool loops
+)
+
+result = await agent.run("Where is order ORD-1042?", context={"tenant_id": "t1"})
+
+result.output            # final answer text
+result.completed         # False if cut off / refused / hit max_iterations (see result.stop_reason)
+result.tool_executions   # audit trail: name, arguments, result, is_error
+result.usage             # input/output tokens across all model calls
+
+# Multi-turn: pass the previous messages back in
+follow_up = await agent.run("When will it arrive?", messages=result.messages, context={"tenant_id": "t1"})
+```
+
+An `Agent` keeps no conversation state, so one instance can serve concurrent requests. Tool calls requested in the same turn run concurrently. When OpenTelemetry is configured, each run and each tool call gets a span.
+
+#### Choose a model
+
+```python
+from corewishlib.ai import AnthropicChatModel, OpenAIChatModel
+
+AnthropicChatModel()                                         # Claude Opus 5.5 (default)
+AnthropicChatModel("claude-sonnet-5-5", effort="low")        # cheaper/faster; effort tunes thinking depth
+OpenAIChatModel("<model-name>")                              # api.openai.com, reads OPENAI_API_KEY
+OpenAIChatModel("<served-model>", base_url="http://vllm:8000/v1", api_key="not-needed")   # self-hosted
+```
+
+`AnthropicChatModel` notes: thinking stays at the model default and is replayed correctly across tool calls; on models that support it, a request declined by a safety classifier is retried on Anthropic's recommended fallback model automatically (`refusal_fallback=False` opts out — a turn that is still declined returns `stop_reason == "refusal"`); the SDK already retries rate limits and 5xx. To add another provider, implement the one-method `ChatModel` protocol.
+
+#### LangGraph agents
+
+```python
+from langchain_anthropic import ChatAnthropic            # any LangChain chat model
+from langgraph.checkpoint.memory import MemorySaver
+from corewishlib.ai import create_langgraph_agent, run_langgraph_agent
+
+graph = create_langgraph_agent(
+    ChatAnthropic(model="claude-opus-5-5"),
+    tools=[get_order_status],                           # the same @tool functions
+    system_prompt="You are a support assistant.",
+    checkpointer=MemorySaver(),                          # remembers each conversation thread
+    context={"tenant_id": "t1"},
+)
+
+answer = await run_langgraph_agent(graph, "Where is ORD-1042?", thread_id="user-42")
+```
+
+The result is a normal compiled LangGraph graph (`ainvoke`, `astream`, `get_state`, usable as a node in a larger graph). `to_langchain_tools(tools)` converts tools on their own if you build the graph yourself.
+
+#### Testing agents
+
+```python
+from corewishlib.ai import Agent, ScriptedChatModel, ToolCall
+
+model = ScriptedChatModel([
+    ToolCall(id="1", name="get_order_status", arguments={"order_id": "ORD-1042"}),   # turn 1: model asks for a tool
+    "Your order has shipped.",                                                           # turn 2: final answer
+])
+result = await Agent(model, tools=[get_order_status]).run("Where is ORD-1042?", context={"tenant_id": "t1"})
+assert result.tool_executions[0].name == "get_order_status"
+```
+
+The real tools run; only the model is scripted. In a generated project, `corewishlib-api create my_service --ai` wires all of this into a CQRS use case and endpoint.
+
+---
+
 ## Optional Dependency Map
 
 | Module | Extra |
@@ -2070,6 +2320,7 @@ config = ServiceConfig(
 | `responses`, `middlewares`, `routing` | `fastapi` |
 | `tracing.TracingMiddleware` | `fastapi` |
 | `database` | `database` or `postgres` |
+| `database` async helpers (`AsyncRepositoryBase`, `UnitOfWork`) | `database-async` + an async driver |
 | database migration helpers | `migrations` |
 | PostgreSQL driver support | `postgres` |
 | `messaging.rabbitmq` | `rabbitmq` |
@@ -2085,6 +2336,10 @@ config = ServiceConfig(
 | `tracing` (OTLP exporter + SDK) | `tracing` |
 | `kubernetes` (Helm chart generator) | `kubernetes` |
 | `health.HttpProbe` | `health` |
+| `ai` tools, `Agent`, `ScriptedChatModel` | core install |
+| `ai.AnthropicChatModel` | `ai` |
+| `ai.OpenAIChatModel` | `ai-openai` |
+| `ai.create_langgraph_agent` | `langgraph` + your provider's LangChain package |
 
 ## Practical Notes
 
@@ -2092,12 +2347,28 @@ config = ServiceConfig(
 - The root package intentionally exports only a small subset of the library. Most functionality lives in submodules.
 - `MinioService` and `VectorDBService` expose async methods, but both wrap underlying blocking SDK calls in different ways. They are designed for application convenience rather than extreme throughput tuning.
 - `RetryQueue` and `RateLimitMiddleware` are in-memory implementations. They are simple and useful, but not distributed/shared across processes.
-- `SettingsLoader` is JSON-only. There is no built-in YAML or environment variable layering.
+- `SettingsLoader` is JSON-only. Pass `env_prefix="APP_"` to let environment variables override file values in `get()` (`get("database.host")` checks `APP_DATABASE__HOST` first).
+- `PasswordHasher` defaults to 600,000 PBKDF2 iterations (OWASP guidance). Older hashes still verify; `needs_rehash()` flags them for upgrade at next login.
+- `JWTManager` rejects tokens without `exp`, and `extra_claims` can add claims but never override registered ones such as `sub` or `token_type`.
+- `HealthChecker(timeout=5)` bounds every probe, so a hung dependency cannot hang the health endpoint. Sync database/RabbitMQ probes run in a worker thread.
+- `EventBus` handlers registered for a base class also receive subclasses (subscribe to `DomainEvent` to observe everything); sync handlers are accepted.
+- `kubernetes`: Deployment/Service selectors use only `app: <name>`; the image tag is a pod label (`version`), so upgrading the tag never breaks the immutable selector.
+- `BaseCoordinator.start()` re-raises a failure from `initialize()`/`run()` after cleanup (non-zero exit for the orchestrator), and `stop()` / `wait_for_stop()` support event-driven run loops.
 - `RepositoryBase.delete()` performs a real delete. If you want soft delete behavior, call the model's `soft_delete()` and commit, or extend the repository for your own policy.
+
+## Development
+
+```bash
+pip install -e ".[fastapi,auth,database,database-async,crypto,redis,dev]" fakeredis
+pytest                 # unit tests; no external services needed
+ruff check corewishlib tests
+```
+
+Tests for optional integrations skip themselves when the matching extra is not installed. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.9+ (3.10+ for the `ai` and `langgraph` extras)
 - Optional dependencies according to the modules you use
 
 ## License

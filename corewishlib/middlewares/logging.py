@@ -8,6 +8,8 @@ from typing import List
 from starlette.middleware.base import BaseHTTPMiddleware
 from loguru import logger
 
+from corewishlib.middlewares.request_id import get_request_id
+
 
 class LoggingMiddleware(BaseHTTPMiddleware):
     """Logs every HTTP request and response with timing information."""
@@ -25,6 +27,11 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         method = request.method
         path = request.url.path
         client = request.client.host if request.client else "unknown"
+        request_id = get_request_id()
+        if request_id:
+            # Correlation id (set by RequestIDMiddleware) so one request can be
+            # followed across log lines and services.
+            client = f"{client} [{request_id}]"
 
         try:
             response = await call_next(request)

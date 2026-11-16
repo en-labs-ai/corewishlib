@@ -34,7 +34,11 @@ def _field_names(cls: type) -> set:
         return set(model_fields.keys())
     if dataclasses.is_dataclass(cls):
         return {f.name for f in dataclasses.fields(cls)}
-    return set(getattr(cls, "__annotations__", {}).keys())
+    # Plain class: annotations declared anywhere in the hierarchy.
+    names: set = set()
+    for klass in cls.__mro__:
+        names.update(getattr(klass, "__annotations__", {}).keys())
+    return names
 
 
 class _MapProfile:
@@ -98,6 +102,14 @@ class Mapper:
             LookupError: when no ``create_map(type(source), dest_type)`` was declared.
         """
         profile = self._profiles.get((type(source), dest_type))
+        if profile is None:
+            # Fall back to a profile declared for a base class (e.g. a mapped
+            # entity subclass), then remember it so the next lookup is direct.
+            for base in type(source).__mro__[1:]:
+                profile = self._profiles.get((base, dest_type))
+                if profile is not None:
+                    self._profiles[(type(source), dest_type)] = profile
+                    break
         if profile is None:
             raise LookupError(
                 f"No mapping from {type(source).__name__} to {dest_type.__name__}. "

@@ -22,6 +22,10 @@ class SettingsLoader:
 
     Searches for the settings file in multiple directories, making it
     resilient across different deployment environments (dev, docker, prod).
+
+    With ``env_prefix`` set, ``get()`` lets environment variables override the
+    file (12-factor style): ``get("database.host")`` with ``env_prefix="APP_"``
+    first checks ``APP_DATABASE__HOST``.
     """
 
     def __init__(
@@ -29,8 +33,10 @@ class SettingsLoader:
         filename: str = "application_settings.json",
         search_paths: Optional[List[str]] = None,
         auto_discover: bool = True,
+        env_prefix: Optional[str] = None,
     ):
         self.filename = filename
+        self.env_prefix = env_prefix
         self._settings: Optional[Dict[str, Any]] = None
         self._file_path: Optional[str] = None
         self._search_paths: List[str] = list(search_paths or [])
@@ -65,7 +71,11 @@ class SettingsLoader:
         )
 
     def get(self, dotted_key: str, default: Any = None) -> Any:
-        """Retrieve a nested value using dot notation."""
+        """Retrieve a nested value using dot notation (env override first, if enabled)."""
+        if self.env_prefix is not None:
+            env_value = os.environ.get(self.env_prefix + dotted_key.upper().replace(".", "__"))
+            if env_value is not None:
+                return env_value
         settings = self.load()
         keys = dotted_key.split(".")
         current = settings

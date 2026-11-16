@@ -8,8 +8,8 @@ from .base import CommonException
 
 class ValidationException(CommonException):
     """422 - Request data failed validation."""
-    def __init__(self, detail: str = "Validation failed"):
-        super().__init__(detail, status_code=422, error_code=422)
+    def __init__(self, detail: str = "Validation failed", errors: list = None):
+        super().__init__(detail, status_code=422, error_code=422, errors=errors)
 
 
 class AuthenticationException(CommonException):

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12']
+        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13']
     
     steps:
       - name: Checkout code
@@ -35,6 +35,11 @@ jobs:
       - name: Install package
         run: pip install dist/*.whl
       
+      - name: Run tests
+        run: |
+          pip install "$(ls dist/*.whl)[fastapi,auth,database,database-async,crypto,redis,kubernetes,dev]"
+          pytest -q
+
       - name: Test imports
         run: |
           python -c "import corewishlib; print(f'corewishlib v{corewishlib.__version__}')"

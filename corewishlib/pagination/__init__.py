@@ -8,6 +8,7 @@ from corewishlib.pagination.paginator import (
     OffsetPaginator,
     CursorPaginator,
     paginate_list,
+    paginate_select,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "OffsetPaginator",
     "CursorPaginator",
     "paginate_list",
+    "paginate_select",
 ]

@@ -25,11 +25,31 @@ class RepositoryBase(Generic[T]):
 
     Provides get_by_id, get_all, filter_by, add, update, delete,
     pagination, and retry scheduling helpers.
+
+    By default every write commits immediately. Pass ``auto_commit=False``
+    to only flush, and commit yourself (``repo.commit()`` or
+    ``session_scope``) — that lets several writes share one transaction.
+    A failed commit/flush always rolls the session back, so the session
+    stays usable for the next operation.
+
+    For asyncio code use ``corewishlib.database.AsyncRepositoryBase``.
     """
 
-    def __init__(self, session: Session, model_class: Type[T]):
+    def __init__(self, session: Session, model_class: Type[T], auto_commit: bool = True):
         self.session = session
         self.model_class = model_class
+        self.auto_commit = auto_commit
+
+    def _save(self) -> None:
+        """Commit (or flush when auto_commit is off); roll back on failure."""
+        try:
+            if self.auto_commit:
+                self.session.commit()
+            else:
+                self.session.flush()
+        except Exception:
+            self.session.rollback()
+            raise
 
     # -- Read --
 
@@ -85,12 +105,12 @@ class RepositoryBase(Generic[T]):
 
     def add(self, entity: T) -> Any:
         self.session.add(entity)
-        self.session.commit()
+        self._save()
         return getattr(entity, "id", None)
 
     def add_many(self, entities: List[T]) -> None:
         self.session.add_all(entities)
-        self.session.commit()
+        self._save()
 
     def update(self, entity_id: Any, **kwargs: Any) -> Optional[T]:
         entity = self.get_by_id(entity_id)
@@ -100,7 +120,7 @@ class RepositoryBase(Generic[T]):
         for key, value in kwargs.items():
             if hasattr(entity, key):
                 setattr(entity, key, value)
-        self.session.commit()
+        self._save()
         return entity
 
     def delete(self, entity_id: Any) -> bool:
@@ -108,11 +128,15 @@ class RepositoryBase(Generic[T]):
         if entity is None:
             return False
         self.session.delete(entity)
-        self.session.commit()
+        self._save()
         return True
 
     def commit(self) -> None:
-        self.session.commit()
+        try:
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
 
     def rollback(self) -> None:
         self.session.rollback()
@@ -139,7 +163,7 @@ class RepositoryBase(Generic[T]):
             entity.last_retry_at = utc_now_naive()
             entity.next_retry_at = utc_now_naive() + timedelta(hours=retry_delay_hours)
 
-        self.session.commit()
+        self._save()
         return entity
 
     def get_next_unprocessed(self, order_column: Optional[Any] = None) -> Optional[T]:
@@ -177,5 +201,5 @@ class RepositoryBase(Generic[T]):
         if entity is None:
             return False
         entity.is_processing = is_processing
-        self.session.commit()
+        self._save()
         return True

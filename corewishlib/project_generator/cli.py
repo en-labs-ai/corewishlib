@@ -48,6 +48,8 @@ def _resolve_feature_flags(args) -> dict:
         "include_consul": not args.no_consul,
         "include_opensearch": not args.no_opensearch,
         "include_tracing": not args.no_tracing,
+        # Opt-in (needs an LLM provider), so presets never switch it off.
+        "include_ai": args.ai,
     }
     if args.preset:
         resolved.update(PRESET_OVERRIDES[args.preset])
@@ -67,6 +69,7 @@ def _resolve_template_variant(args) -> str:
         args.no_consul,
         args.no_opensearch,
         args.no_tracing,
+        args.ai,
     ]):
         return "custom"
     return "default"
@@ -113,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  corewishlib-api create my_service --api-only --output ./services\n"
             "  corewishlib-api create my_service --worker --force\n"
             "  corewishlib-api create my_service --no-auth --no-vectordb --no-minio\n"
+            "  corewishlib-api create my_service --api-only --ai\n"
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -136,6 +140,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--devcontainer",
         action="store_true",
         help="Include VS Code devcontainer scaffolding.",
+    )
+    create_parser.add_argument(
+        "--ai",
+        action="store_true",
+        help=(
+            "Include an AI assistant endpoint: a tool-calling agent (corewishlib.ai) "
+            "for Claude or any OpenAI-compatible model."
+        ),
     )
     preset_group = create_parser.add_mutually_exclusive_group()
     preset_group.add_argument(

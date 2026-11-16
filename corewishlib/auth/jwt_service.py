@@ -34,7 +34,16 @@ class TokenPair:
 
 
 class JWTManager:
-    """Create and validate JWT access and refresh tokens."""
+    """Create and validate JWT access and refresh tokens.
+
+    Tokens always carry ``exp``, ``iat``, ``nbf`` and a unique ``jti``; decoding
+    rejects tokens without ``exp``. ``extra_claims`` can add claims but never
+    override the registered ones (``sub``, ``exp``, ``token_type``, ...).
+
+    Args:
+        secret_key: Signing key. For HS256 use at least 32 random bytes.
+        leeway_seconds: Clock-skew tolerance applied when validating exp/nbf/iat.
+    """
 
     def __init__(
         self,
@@ -44,9 +53,14 @@ class JWTManager:
         audience: Optional[str] = None,
         access_token_expire_minutes: int = 30,
         refresh_token_expire_days: int = 7,
+        leeway_seconds: int = 0,
     ):
         if jwt is None:
             raise ImportError("PyJWT is not installed. Install with: pip install corewishlib[auth]")
+        if not secret_key:
+            raise ValueError("secret_key must not be empty")
+        if algorithm.startswith("HS") and len(secret_key.encode("utf-8")) < 32:
+            logger.warning("JWT secret is shorter than 32 bytes; use a longer random key in production")
 
         self.secret_key = secret_key
         self.algorithm = algorithm
@@ -54,6 +68,7 @@ class JWTManager:
         self.audience = audience
         self.access_token_expire_minutes = access_token_expire_minutes
         self.refresh_token_expire_days = refresh_token_expire_days
+        self.leeway_seconds = leeway_seconds
 
     def create_access_token(
         self,
@@ -109,8 +124,12 @@ class JWTManager:
         )
 
     def decode_token(self, token: str) -> Dict[str, Any]:
-        options = {"verify_aud": self.audience is not None}
-        kwargs: Dict[str, Any] = {"algorithms": [self.algorithm], "options": options}
+        options = {"verify_aud": self.audience is not None, "require": ["exp"]}
+        kwargs: Dict[str, Any] = {
+            "algorithms": [self.algorithm],
+            "options": options,
+            "leeway": self.leeway_seconds,
+        }
         if self.audience is not None:
             kwargs["audience"] = self.audience
         if self.issuer is not None:
@@ -137,7 +156,9 @@ class JWTManager:
         extra_claims: Optional[Dict[str, Any]] = None,
     ) -> str:
         now = datetime.now(timezone.utc)
-        payload: Dict[str, Any] = {
+        # Extra claims go in first so they can never override registered claims.
+        payload: Dict[str, Any] = dict(extra_claims or {})
+        payload.update({
             "sub": claims.sub,
             "username": claims.username,
             "roles": claims.roles,
@@ -146,11 +167,9 @@ class JWTManager:
             "iat": now,
             "nbf": now,
             "exp": now + expires_delta,
-        }
+        })
         if self.issuer is not None:
             payload["iss"] = self.issuer
         if self.audience is not None:
             payload["aud"] = self.audience
-        if extra_claims:
-            payload.update(extra_claims)
         return jwt.encode(payload, self.secret_key, algorithm=self.algorithm)

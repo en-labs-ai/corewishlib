@@ -21,13 +21,15 @@ async def get_redis_sentinel_client(config):
     Create a Redis Sentinel client and discover the master.
 
     Args:
-        config: Dict with ``sentinels``, ``service_name``, ``password``, ``decode_responses``.
+        config: Dict with ``sentinels``, ``service_name``, ``password`` (Sentinel
+            auth), ``decode_responses``, and optionally ``master_password`` when
+            the Redis master itself requires AUTH.
 
     Returns:
         Tuple of (sentinel_client, master_redis_client).
     """
     if not REDIS_AVAILABLE:
-        raise ImportError("redis is not installed. Install with: pip install redis")
+        raise ImportError("redis is not installed. Install with: pip install corewishlib[redis]")
 
     try:
         sentinel_client = Sentinel(
@@ -35,22 +37,33 @@ async def get_redis_sentinel_client(config):
             decode_responses=config.get('decode_responses', True),
             sentinel_kwargs={'password': config.get('password')},
         )
-        master = await get_redis_master_client(sentinel_client, config['service_name'])
+        master = await get_redis_master_client(
+            sentinel_client,
+            config['service_name'],
+            password=config.get('master_password'),
+            decode_responses=config.get('decode_responses', True),
+        )
         return sentinel_client, master
     except Exception as e:
         logger.exception(f"Couldn't create Redis Sentinel client: {e}")
         raise
 
 
-async def get_redis_master_client(sentinel_client, service_name):
-    """Discover and connect to the Redis master via Sentinel."""
+async def get_redis_master_client(sentinel_client, service_name, password=None, decode_responses=True):
+    """Discover and connect to the Redis master via Sentinel.
+
+    Args:
+        password: AUTH password of the master (``None`` when it has no auth).
+        decode_responses: Return ``str`` instead of ``bytes``.
+    """
     if not REDIS_AVAILABLE:
         raise ImportError("redis is not installed")
 
     try:
         master_address, master_port = await sentinel_client.discover_master(service_name)
         return await Redis(
-            host=master_address, port=master_port, decode_responses=True
+            host=master_address, port=master_port,
+            password=password, decode_responses=decode_responses,
         )
     except Exception as e:
         logger.exception(f"Failed to get Redis master: {e}")

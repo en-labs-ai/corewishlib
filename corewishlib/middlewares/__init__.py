@@ -6,6 +6,7 @@ from corewishlib.middlewares.health import HealthCheckMiddleware
 from corewishlib.middlewares.logging import LoggingMiddleware
 from corewishlib.middlewares.rate_limit import RateLimitMiddleware
 from corewishlib.middlewares.request_id import RequestIDMiddleware, get_request_id
+from corewishlib.middlewares.security_headers import SecurityHeadersMiddleware
 from corewishlib.middlewares.stack import MiddlewareStack
 
 __all__ = [
@@ -17,6 +18,7 @@ __all__ = [
     "LoggingMiddleware",
     "RateLimitMiddleware",
     "RequestIDMiddleware",
+    "SecurityHeadersMiddleware",
     "get_request_id",
     "MiddlewareStack",
 ]

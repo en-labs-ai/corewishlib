@@ -95,4 +95,11 @@ class ServiceConfig:
 
     @property
     def selector_labels(self) -> Dict[str, str]:
-        return {"app": self.name, "version": self.tag}
+        """Stable labels used by selectors. A Deployment selector is immutable,
+        so it must never contain the image tag (that would break every upgrade)."""
+        return {"app": self.name}
+
+    @property
+    def pod_labels(self) -> Dict[str, str]:
+        """Labels stamped on pods: selector labels plus the deployed version."""
+        return {**self.selector_labels, "version": self.tag, **self.labels}

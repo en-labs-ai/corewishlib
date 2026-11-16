@@ -8,6 +8,7 @@ Usage:
 """
 
 import asyncio
+import inspect
 from typing import Any, Coroutine
 
 from loguru import logger
@@ -15,15 +16,20 @@ from loguru import logger
 
 def run_coordinator(coordinator: Any) -> None:
     """
-    Create a new event loop and run ``coordinator.start()`` until complete.
+    Run ``coordinator.start()`` until complete.
+
+    Works with both styles: an async ``start()`` (awaited on a fresh event
+    loop) and a blocking ``start()`` such as ``BaseCoordinator.start()``.
 
     Args:
-        coordinator: Any object that exposes an async ``start()`` method.
+        coordinator: Any object that exposes a ``start()`` method.
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        loop.run_until_complete(coordinator.start())
+        result = coordinator.start()
+        if inspect.isawaitable(result):
+            loop.run_until_complete(result)
     except KeyboardInterrupt:
         logger.info("Coordinator interrupted by user")
     finally:

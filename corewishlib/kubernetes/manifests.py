@@ -69,7 +69,7 @@ class ManifestGenerator:
                 "replicas": c.replicas,
                 "selector": {"matchLabels": c.selector_labels},
                 "template": {
-                    "metadata": {"labels": {**c.selector_labels, **c.labels}},
+                    "metadata": {"labels": c.pod_labels},
                     "spec": pod_spec,
                 },
                 "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
@@ -156,7 +156,7 @@ class ManifestGenerator:
         meta: Dict[str, Any] = {
             "name": name or c.name,
             "namespace": c.namespace,
-            "labels": {**c.selector_labels, **c.labels},
+            "labels": c.pod_labels,
         }
         if c.annotations:
             meta["annotations"] = c.annotations

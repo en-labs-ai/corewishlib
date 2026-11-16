@@ -17,8 +17,6 @@ from loguru import logger
 
 from .opensearch_config import OpenSearchConfig
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
 
 class OpenSearchHandler:
     """
@@ -33,6 +31,10 @@ class OpenSearchHandler:
         self.opensearch_url = config.opensearch_url.rstrip("/")
         self.index_name = config.get_index_name()
         self.auth = (config.username, config.password)
+        if not config.verify_ssl:
+            # Only silence the TLS warning when verification was explicitly turned off
+            # (previously it was silenced for the whole process at import time).
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
         self._log_buffer: List[Dict[str, Any]] = []
         self._buffer_lock = threading.Lock()
@@ -268,6 +270,8 @@ class OpenSearchHandler:
                 )
                 if response.status_code == 200:
                     return True
+                if attempt < self.config.max_retries - 1:
+                    time.sleep(2 ** attempt)  # back off on 429/5xx instead of retrying immediately
             except Exception as e:
                 if attempt == self.config.max_retries - 1:
                     print(f"Failed to send logs after {self.config.max_retries} attempts: {e}")

@@ -80,21 +80,29 @@ class CompressionMiddleware(BaseHTTPMiddleware):
         if not encoding:
             return response
 
+        # Reading the body consumes the response stream, so from here on we
+        # must always answer with a freshly built response.
+        content = await self._read_body(response)
+        passthrough = Response(
+            content=content, status_code=response.status_code,
+            headers=dict(response.headers), media_type=response.headers.get("content-type"),
+        )
         try:
-            content = await self._read_body(response)
             if len(content) < self.minimum_size:
-                return response
+                return passthrough
 
             compressed = self._compress(content, encoding)
             if len(compressed) >= len(content) * 0.9:
-                return response
+                return passthrough
 
             new_resp = Response(
                 content=compressed, status_code=response.status_code,
                 headers=dict(response.headers), media_type=response.headers.get("content-type"),
             )
             new_resp.headers["content-encoding"] = encoding
+            # Tell caches the body depends on the request's Accept-Encoding.
+            new_resp.headers.add_vary_header("Accept-Encoding")
             new_resp.headers["content-length"] = str(len(compressed))
             return new_resp
         except Exception:
-            return response
+            return passthrough

@@ -56,6 +56,8 @@ def get_rabbitmq_client(
         except Exception as exc:
             retries += 1
             logger.error(f"Unexpected error in get_rabbitmq_client: {exc}")
+            if retries < effective_max:
+                exponential_backoff(retries, exc)  # never spin in a tight loop
 
     raise pika.exceptions.AMQPConnectionError("Max retries exceeded for RabbitMQ")
 

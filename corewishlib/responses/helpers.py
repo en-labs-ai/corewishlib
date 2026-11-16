@@ -2,16 +2,17 @@
 Generic response helper functions.
 """
 
-from typing import Any, Dict, List
+from typing import Any, List
+
 from .models import DataResponse, PaginatedResponse
 
 
-def success_response(message: str = "Operation successful", data: Dict[str, Any] = None) -> DataResponse:
-    """Create a generic success response with optional data."""
+def success_response(message: str = "Operation successful", data: Any = None) -> DataResponse:
+    """Create a generic success response with optional data (dict, list, model, ...)."""
     return DataResponse(success=True, message=message, data=data)
 
 
-def error_response(message: str = "Operation failed", data: Dict[str, Any] = None) -> DataResponse:
+def error_response(message: str = "Operation failed", data: Any = None) -> DataResponse:
     """Create a generic error response with optional data."""
     return DataResponse(success=False, message=message, data=data)
 

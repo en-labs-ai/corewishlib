@@ -11,13 +11,20 @@ import asyncio
 import ast
 
 from loguru import logger
-from corewishlib.resilience.backoff import exponential_backoff
+from corewishlib.resilience.backoff import backoff_delay
 
 try:
     import redis
     REDIS_AVAILABLE = True
 except ImportError:
     REDIS_AVAILABLE = False
+
+
+async def _backoff(retries, exc):
+    """Async-friendly backoff: never blocks the event loop while waiting."""
+    delay = backoff_delay(retries)
+    logger.error(f"Redis error, retrying in {delay}s: {exc}")
+    await asyncio.sleep(delay)
 
 
 async def fetch_hash_data(client, key):
@@ -67,7 +74,7 @@ async def scan_hashes(client, pattern, max_retries=float('inf'), data_field='dat
             logger.exception(f"Value error parsing data: {e}")
             break
         except (redis.ConnectionError, redis.TimeoutError) as e:
-            exponential_backoff(retries, e)
+            await _backoff(retries, e)
             retries += 1
         except Exception as e:
             logger.error(f"Scan error: {e}")
@@ -94,7 +101,7 @@ async def scan_keys(client, pattern, max_retries=float('inf')):
             if cursor == 0:
                 break
         except (redis.ConnectionError, redis.TimeoutError) as e:
-            exponential_backoff(retries, e)
+            await _backoff(retries, e)
             retries += 1
         except Exception as e:
             logger.error(f"Scan keys error: {e}")

@@ -10,12 +10,17 @@ Usage:
         def __init__(self):
             super().__init__()
             self.rule_for("product_id", lambda c: c.product_id).not_empty()
-            self.rule_for("quantity", lambda c: c.quantity).greater_than(0)
+            self.rule_for("quantity", lambda c: c.quantity).between(1, 100)
+            self.rule_for("currency", lambda c: c.currency).is_in(["USD", "EUR", "TRY"])
+            # Conditional rule (FluentValidation's .When): only for express orders.
+            self.rule_for("phone", lambda c: c.phone).not_empty().when(lambda c: c.express)
 
     result = CreateOrderCommandValidator().validate(command)
     if not result.is_valid:
         for failure in result.failures:
             print(failure.field, failure.message)
+
+    CreateOrderCommandValidator().validate_and_raise(command)  # -> ValidationException (422)
 
 Rules are declared once (typically in ``__init__``) and ``validate()`` only
 reads that fixed rule list — no per-call reflection, so a single validator
@@ -26,7 +31,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Generic, Optional, TypeVar
+from typing import Any, Callable, Generic, Iterable, List, Optional, TypeVar
 
 T = TypeVar("T")
 
@@ -57,6 +62,22 @@ class ValidationResult:
         """Join all failures into one human-readable string."""
         return "; ".join(f"{f.field}: {f.message}" for f in self.failures)
 
+    def to_errors(self) -> List[dict]:
+        """Failures as ``[{"field": ..., "message": ...}]`` — ready for an API error body."""
+        return [{"field": f.field, "message": f.message} for f in self.failures]
+
+
+class _Rule:
+    """One check on one field, optionally guarded by a ``when`` condition."""
+
+    __slots__ = ("field", "getter", "check", "condition")
+
+    def __init__(self, field: str, getter: Callable[[Any], Any], check: Callable[[Any], Optional[str]]) -> None:
+        self.field = field
+        self.getter = getter
+        self.check = check
+        self.condition: Optional[Callable[[Any], bool]] = None
+
 
 class RuleBuilder:
     """
@@ -66,15 +87,26 @@ class RuleBuilder:
     returns ``self``, so calls chain: ``.not_empty().max_length(120)``.
     """
 
-    __slots__ = ("_validator", "_field", "_getter")
+    __slots__ = ("_validator", "_field", "_getter", "_own_rules")
 
     def __init__(self, validator: "Validator", field_name: str, getter: Callable[[Any], Any]) -> None:
         self._validator = validator
         self._field = field_name
         self._getter = getter
+        self._own_rules: List[_Rule] = []
 
     def _add(self, check: Callable[[Any], Optional[str]]) -> "RuleBuilder":
-        self._validator._rules.append((self._field, self._getter, check))
+        rule = _Rule(self._field, self._getter, check)
+        self._own_rules.append(rule)
+        self._validator._rules.append(rule)
+        return self
+
+    def when(self, condition: Callable[[Any], bool]) -> "RuleBuilder":
+        """Apply the rules declared so far in this chain only when
+        ``condition(instance)`` is truthy (FluentValidation's ``.When``)."""
+        for rule in self._own_rules:
+            if rule.condition is None:
+                rule.condition = condition
         return self
 
     def not_none(self, message: Optional[str] = None) -> "RuleBuilder":
@@ -130,10 +162,42 @@ class RuleBuilder:
             return None
         return self._add(check)
 
+    def greater_than_or_equal(self, minimum, message: Optional[str] = None) -> "RuleBuilder":
+        def check(value):
+            if value is not None and not value >= minimum:
+                return message or f"{self._field} must be greater than or equal to {minimum}"
+            return None
+        return self._add(check)
+
     def less_than(self, maximum, message: Optional[str] = None) -> "RuleBuilder":
         def check(value):
             if value is not None and not value < maximum:
                 return message or f"{self._field} must be less than {maximum}"
+            return None
+        return self._add(check)
+
+    def less_than_or_equal(self, maximum, message: Optional[str] = None) -> "RuleBuilder":
+        def check(value):
+            if value is not None and not value <= maximum:
+                return message or f"{self._field} must be less than or equal to {maximum}"
+            return None
+        return self._add(check)
+
+    def between(self, minimum, maximum, message: Optional[str] = None) -> "RuleBuilder":
+        """Inclusive range check (FluentValidation's ``InclusiveBetween``)."""
+        def check(value):
+            if value is not None and not minimum <= value <= maximum:
+                return message or f"{self._field} must be between {minimum} and {maximum}"
+            return None
+        return self._add(check)
+
+    def is_in(self, allowed: Iterable[Any], message: Optional[str] = None) -> "RuleBuilder":
+        """Value must be one of *allowed* (e.g. a status or currency code)."""
+        choices = tuple(allowed)
+
+        def check(value):
+            if value is not None and value not in choices:
+                return message or f"{self._field} must be one of: {', '.join(str(c) for c in choices)}"
             return None
         return self._add(check)
 
@@ -154,7 +218,7 @@ class Validator(Generic[T]):
     """
 
     def __init__(self) -> None:
-        self._rules: list = []
+        self._rules: List[_Rule] = []
 
     def rule_for(self, field_name: str, getter: Callable[[T], Any]) -> RuleBuilder:
         """Start a fluent rule chain for one field of the validated message."""
@@ -163,8 +227,19 @@ class Validator(Generic[T]):
     def validate(self, instance: T) -> ValidationResult:
         """Run every declared rule against *instance* and collect failures."""
         failures = []
-        for field_name, getter, check in self._rules:
-            message = check(getter(instance))
+        for rule in self._rules:
+            if rule.condition is not None and not rule.condition(instance):
+                continue
+            message = rule.check(rule.getter(instance))
             if message:
-                failures.append(ValidationFailure(field_name, message))
+                failures.append(ValidationFailure(rule.field, message))
         return ValidationResult(tuple(failures))
+
+    def validate_and_raise(self, instance: T) -> None:
+        """Validate and raise ``ValidationException`` (HTTP 422) on failure
+        (FluentValidation's ``ValidateAndThrow``)."""
+        result = self.validate(instance)
+        if not result.is_valid:
+            from corewishlib.exceptions import ValidationException
+
+            raise ValidationException(result.error_message(), errors=result.to_errors())

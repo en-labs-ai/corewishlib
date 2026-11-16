@@ -6,6 +6,7 @@ Works even when opentelemetry is not installed (no-op fallback).
 from __future__ import annotations
 
 import functools
+import inspect
 from typing import Callable, Optional
 
 from corewishlib.tracing.setup import get_tracer
@@ -32,9 +33,8 @@ def traced(
     """
     def decorator(func: Callable) -> Callable:
         name = span_name or f"{func.__module__}.{func.__qualname__}"
-        import asyncio
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 tracer = get_tracer(tracer_name)

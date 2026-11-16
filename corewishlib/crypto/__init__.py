@@ -1,3 +1,3 @@
-from corewishlib.crypto.aes import AESCipher
+from corewishlib.crypto.aes import AESCipher, AESGCMCipher
 
-__all__ = ["AESCipher"]
+__all__ = ["AESCipher", "AESGCMCipher"]

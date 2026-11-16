@@ -9,11 +9,17 @@ import os
 
 
 class PasswordHasher:
-    """Hash and verify passwords without third-party password libraries."""
+    """Hash and verify passwords without third-party password libraries.
+
+    The default work factor follows the OWASP recommendation for
+    PBKDF2-HMAC-SHA256 (600,000 iterations). Hashes created with an older
+    work factor still verify; ``needs_rehash()`` flags them so they can be
+    upgraded on the next successful login.
+    """
 
     ALGORITHM = "pbkdf2_sha256"
 
-    def __init__(self, iterations: int = 390000, salt_size: int = 16):
+    def __init__(self, iterations: int = 600000, salt_size: int = 16):
         self.iterations = iterations
         self.salt_size = salt_size
 

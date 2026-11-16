@@ -3,6 +3,8 @@ API Key Authentication Middleware.
 Supports header-based, Bearer token, and query parameter API key extraction.
 """
 
+import hmac
+
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -47,6 +49,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         auth = request.headers.get("Authorization")
         if auth and auth.startswith("Bearer "):
             return auth[7:]
+        # Query-string keys end up in access logs and browser history; kept
+        # for clients that cannot set headers (e.g. plain links, websockets).
         return request.query_params.get("api_key")
 
     async def dispatch(self, request: Request, call_next):
@@ -64,7 +68,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
             except Exception:
                 is_valid = False
         else:
-            is_valid = api_key in self.api_keys
+            # Constant-time comparison: response timing must not reveal how
+            # much of a guessed key was correct.
+            candidate = api_key.encode("utf-8")
+            is_valid = any(hmac.compare_digest(candidate, key.encode("utf-8")) for key in self.api_keys)
 
         if not is_valid:
             return self._error(request, "Invalid API key")

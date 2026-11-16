@@ -15,6 +15,7 @@ Usage:
 
 import time
 import functools
+import inspect
 import tracemalloc
 from typing import Optional
 from loguru import logger
@@ -75,5 +76,4 @@ def profile_request(func):
 
 
 def _is_coroutine_function(fn):
-    import asyncio
-    return asyncio.iscoroutinefunction(fn)
+    return inspect.iscoroutinefunction(fn)

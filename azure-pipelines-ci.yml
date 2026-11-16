@@ -60,6 +60,11 @@ jobs:
           python -c "from corewishlib.helpers import run_async"
         displayName: Verify package imports
 
+      - script: |
+          for %%f in (dist\*.whl) do python -m pip install "%%f[fastapi,auth,database,database-async,crypto,redis,kubernetes,dev]"
+          python -m pytest -q
+        displayName: Run tests
+
       - task: PublishBuildArtifacts@1
         displayName: Publish dist artifacts
         inputs:

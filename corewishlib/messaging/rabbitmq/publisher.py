@@ -46,7 +46,12 @@ class RabbitMQPublisher:
         routing_key: str = "", persistent: bool = False,
         content_type: str = "application/json",
     ) -> bool:
-        """Publish a message to an exchange."""
+        """Publish a message to an exchange.
+
+        Returns False when the broker did not confirm the message (e.g. no
+        queue is bound — the message would be dropped). A connection lost
+        mid-publish is retried once on a fresh connection.
+        """
         try:
             self._ensure_connection()
             body = message if isinstance(message, str) else json.dumps(message)
@@ -54,11 +59,21 @@ class RabbitMQPublisher:
                 pika.spec.PERSISTENT_DELIVERY_MODE if persistent
                 else pika.spec.TRANSIENT_DELIVERY_MODE
             )
-            self.channel.basic_publish(
-                exchange=exchange, routing_key=routing_key, body=body,
-                properties=pika.BasicProperties(delivery_mode=delivery_mode, content_type=content_type),
-                mandatory=True,
-            )
+            properties = pika.BasicProperties(delivery_mode=delivery_mode, content_type=content_type)
+            try:
+                self.channel.basic_publish(
+                    exchange=exchange, routing_key=routing_key, body=body,
+                    properties=properties, mandatory=True,
+                )
+            except (pika.exceptions.AMQPConnectionError, pika.exceptions.ChannelWrongStateError,
+                    pika.exceptions.ChannelClosedByBroker) as exc:
+                # is_open can lag behind a dropped TCP connection: reconnect and retry once.
+                logger.warning(f"Publish failed ({exc}); reconnecting and retrying once")
+                self._connect()
+                self.channel.basic_publish(
+                    exchange=exchange, routing_key=routing_key, body=body,
+                    properties=properties, mandatory=True,
+                )
             logger.debug(f"Published message to exchange '{exchange}'")
             return True
         except Exception as exc:

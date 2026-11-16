@@ -14,7 +14,7 @@ Placeholders replaced by the generator:
 
 from textwrap import dedent
 
-COREWISHLIB_TEMPLATE_VERSION = "3.2.0"
+COREWISHLIB_TEMPLATE_VERSION = "3.4.0"
 
 
 # ---------------------------------------------------------------------------
@@ -31,6 +31,7 @@ def _render_env_example(
     include_consul: bool,
     include_opensearch: bool,
     include_tracing: bool,
+    include_ai: bool = False,
 ) -> str:
     """Documented .env template mirroring the Settings class."""
     lines = [
@@ -147,6 +148,22 @@ def _render_env_example(
             "ENABLE_TRACING=false",
             "OTLP_ENDPOINT=http://jaeger:4317",
         ]
+    if include_ai:
+        lines += [
+            "",
+            "# --- AI assistant agent (optional, corewishlib.ai) ---",
+            "ENABLE_AI=false",
+            "# anthropic (Claude) or openai (OpenAI and any OpenAI-compatible server, e.g. vLLM/Ollama)",
+            "AI_PROVIDER=anthropic",
+            "# Model served by the chosen provider.",
+            "AI_MODEL=claude-opus-5-5",
+            "# Leave empty to use the provider SDK's own lookup (ANTHROPIC_API_KEY / OPENAI_API_KEY).",
+            "AI_API_KEY=",
+            "# Only for AI_PROVIDER=openai with a self-hosted/compatible endpoint, e.g. http://vllm:8000/v1",
+            "AI_BASE_URL=",
+            "# Upper bound on model calls per question (stops runaway tool loops).",
+            "AI_MAX_ITERATIONS=8",
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -160,6 +177,7 @@ def _render_settings(
     include_consul: bool,
     include_opensearch: bool,
     include_tracing: bool,
+    include_ai: bool = False,
 ) -> str:
     """Typed pydantic-settings class matching .env.example."""
     lines = [
@@ -285,6 +303,17 @@ def _render_settings(
             "    ENABLE_TRACING: bool = False",
             '    OTLP_ENDPOINT: str = "http://jaeger:4317"',
         ]
+    if include_ai:
+        lines += [
+            "",
+            "    # --- AI assistant agent ---",
+            "    ENABLE_AI: bool = False",
+            '    AI_PROVIDER: str = "anthropic"  # anthropic | openai (any OpenAI-compatible server)',
+            '    AI_MODEL: str = "claude-opus-5-5"',
+            '    AI_API_KEY: str = ""  # empty -> the provider SDK reads its own env var',
+            '    AI_BASE_URL: str = ""  # OpenAI-compatible endpoint (vLLM, Ollama, gateway)',
+            "    AI_MAX_ITERATIONS: int = 8",
+        ]
     lines += [
         "",
         "    @property",
@@ -310,6 +339,7 @@ def _render_pyproject(
     include_consul: bool,
     include_opensearch: bool,
     include_tracing: bool,
+    include_ai: bool = False,
 ) -> str:
     """Project metadata with only the corewishlib extras the scaffold uses."""
     dependencies = [
@@ -345,6 +375,9 @@ def _render_pyproject(
         corewishlib_extras.append("opensearch")
     if include_tracing:
         corewishlib_extras.append("tracing")
+    if include_ai:
+        # Both provider SDKs, so switching AI_PROVIDER only needs a .env change.
+        corewishlib_extras += ["ai", "ai-openai"]
     dependencies.append(f'"corewishlib[{",".join(corewishlib_extras)}]>={COREWISHLIB_TEMPLATE_VERSION}",')
     dependency_block = "\n            ".join(dependencies)
 
@@ -381,12 +414,24 @@ def _render_pyproject(
         testpaths = ["tests"]
 
         [tool.ruff]
-        line-length = 120
+        line-length = 140
         src = ["src", "tests"]
 
         [tool.ruff.lint]
         # E/F: pycodestyle + pyflakes, I: import sorting, B: bugbear, UP: pyupgrade
         select = ["E", "F", "I", "B", "UP"]
+
+        [tool.ruff.lint.flake8-bugbear]
+        # FastAPI's dependency markers are meant to be used as argument defaults.
+        extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header", "fastapi.Body"]
+
+        [tool.ruff.lint.isort]
+        # Import blocks: stdlib, third-party, corewishlib, then this project.
+        combine-as-imports = true
+        section-order = ["future", "standard-library", "third-party", "corewishlib", "first-party", "local-folder"]
+
+        [tool.ruff.lint.isort.sections]
+        corewishlib = ["corewishlib"]
 
         [tool.ruff.lint.per-file-ignores]
         # conftest sets environment variables before application imports on purpose.
@@ -410,6 +455,7 @@ def _render_readme(
     include_tracing: bool,
     include_docker: bool,
     include_devcontainer: bool,
+    include_ai: bool = False,
 ) -> str:
     """Feature-aware README describing what the scaffold contains and how to run it."""
     integrations = []
@@ -427,6 +473,8 @@ def _render_readme(
         integrations.append("OpenSearch log shipping")
     if include_tracing:
         integrations.append("OpenTelemetry tracing")
+    if include_ai:
+        integrations.append("AI assistant agent with tool calling")
 
     included = [
         "- CQRS application layer grouped per entity (`application/<entity>/commands|queries`),"
@@ -767,6 +815,27 @@ def _render_readme(
             "python scripts/manage_db.py seed                   # run registered seeders",
             "```",
         ]
+    if include_ai:
+        sections += [
+            "",
+            "## AI Assistant",
+            "",
+            "`POST /api/v1/assistant/ask` answers questions with an LLM agent that can call",
+            "application tools (function calling) — here: listing and fetching sample items.",
+            "",
+            "- `application/assistant/tools.py` — the tools the model may call. Add a function,",
+            "  decorate it with `@tool`, write a clear docstring: that is the whole integration.",
+            "  (.NET analogy: Semantic Kernel plugin functions.)",
+            "- `application/assistant/commands/ask_assistant.py` — the use case (CQRS command).",
+            "- `infrastructure/integrations/assistant_agent.py` — picks the model provider from settings.",
+            "",
+            "Enable it in `.env`: `ENABLE_AI=true`, then either set `ANTHROPIC_API_KEY` (default",
+            "provider, Claude) or `AI_PROVIDER=openai` with `AI_MODEL`/`AI_BASE_URL` for OpenAI or any",
+            "OpenAI-compatible server (vLLM, Ollama, ...). While disabled the endpoint returns 503.",
+            "",
+            "Tests never call a real model: they script the conversation with",
+            "`corewishlib.ai.ScriptedChatModel` (see `tests/test_assistant.py`).",
+        ]
     sections += [
         "",
         "## Testing",
@@ -842,11 +911,11 @@ def _render_app_py(include_tracing: bool) -> str:
 
             from fastapi import FastAPI
 
+            from corewishlib.middlewares import MiddlewareStack
+            from corewishlib.routing import register_routes, register_websockets
         ''')
         + tracing_import
         + dedent('''\
-            from corewishlib.middlewares import MiddlewareStack
-            from corewishlib.routing import register_routes, register_websockets
 
             from __PACKAGE_NAME__.infrastructure.bootstrap.container import ServiceContainer
             from __PACKAGE_NAME__.infrastructure.config.settings import settings
@@ -894,6 +963,8 @@ def _render_app_py(include_tracing: bool) -> str:
                     rate_limit_rpm=settings.RATE_LIMIT_RPM,
                     compression=True,
                     compression_min_size=512,
+                    # nosniff / frame-deny / no-referrer on every response.
+                    security_headers=True,
                 )
         ''')
         + tracing_middleware
@@ -901,8 +972,10 @@ def _render_app_py(include_tracing: bool) -> str:
             "\n"
             "    # Every module in api/routes exposing a `router` attribute is registered\n"
             "    # automatically; api/websockets modules expose `register(app)` instead.\n"
-            '    register_routes(app, "__PACKAGE_NAME__.api.routes", prefix=settings.API_PREFIX)\n'
-            '    register_websockets(app, "__PACKAGE_NAME__.api.websockets")\n'
+            "    # strict=True: a route module that fails to import stops startup instead\n"
+            "    # of silently dropping its endpoints.\n"
+            '    register_routes(app, "__PACKAGE_NAME__.api.routes", prefix=settings.API_PREFIX, strict=True)\n'
+            '    register_websockets(app, "__PACKAGE_NAME__.api.websockets", strict=True)\n'
             "    return app\n"
         )
     )
@@ -2585,6 +2658,7 @@ def _render_container(
     include_minio: bool,
     include_vectordb: bool,
     include_consul: bool,
+    include_ai: bool = False,
 ) -> str:
     """Service container: one renderer for every persistence/auth combination."""
     imports = [
@@ -2595,6 +2669,8 @@ def _render_container(
     ]
     if include_auth:
         imports.insert(0, "from corewishlib.auth import JWTManager, PasswordHasher")
+    if include_ai:
+        imports.insert(0, "from corewishlib.ai import Agent")
 
     # Only service TYPES are imported — handler classes are discovered by
     # Mediator.register_package(), so new use cases never touch this file.
@@ -2622,6 +2698,8 @@ def _render_container(
         app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.vectordb_client import create_vector_db_service")
     if include_consul:
         app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.consul_client import create_consul_service")
+    if include_ai:
+        app_imports.append("from __PACKAGE_NAME__.infrastructure.integrations.assistant_agent import create_assistant_agent")
 
     if include_persistence:
         app_imports.append(
@@ -2691,6 +2769,13 @@ def _render_container(
         init_lines.append("        self.sample_item_repository = SQLAlchemySampleItemRepository(SessionLocal)")
     else:
         init_lines.append("        self.sample_item_repository = InMemorySampleItemRepository()")
+    if include_ai:
+        init_lines += [
+            "",
+            "        # --- AI assistant agent (None unless ENABLE_AI=true) ---",
+            "        # Built before the mediator: it is injected into AskAssistantHandler.",
+            "        self.assistant_agent = self._create_assistant_agent()",
+        ]
 
     # CQRS: handlers are auto-discovered; the container only supplies services.
     services_map = [
@@ -2705,6 +2790,8 @@ def _render_container(
             "                PasswordHasher: self.password_hasher,",
             "                TokenIssuer: self.token_issuer,",
         ]
+    if include_ai:
+        services_map.append("                Agent: self.assistant_agent,")
     init_lines += [
         "",
         "        # --- CQRS mediator: handlers discovered automatically (like .NET MediatR) ---",
@@ -2748,30 +2835,40 @@ def _render_container(
 
     startup_lines = []
     if include_redis:
-        startup_lines.append(
-            '        self.redis_client = await self._track_async("redis", self.settings.ENABLE_REDIS, lambda: create_redis_client(self.settings))'
-        )
+        startup_lines += [
+            "        self.redis_client = await self._track_async(",
+            '            "redis", self.settings.ENABLE_REDIS, lambda: create_redis_client(self.settings)',
+            "        )",
+        ]
         if include_auth and include_persistence:
             startup_lines += [
                 "        # Attach the Redis cache to the refresh-session repository once available.",
                 "        self.refresh_token_session_repository.set_redis_client(self.redis_client)",
             ]
     if include_rabbitmq:
-        startup_lines.append(
-            '        self.rabbitmq_publisher = await self._track_async("rabbitmq", self.settings.ENABLE_RABBITMQ, lambda: create_rabbitmq_publisher(self.settings))'
-        )
+        startup_lines += [
+            "        self.rabbitmq_publisher = await self._track_async(",
+            '            "rabbitmq", self.settings.ENABLE_RABBITMQ, lambda: create_rabbitmq_publisher(self.settings)',
+            "        )",
+        ]
     if include_minio:
-        startup_lines.append(
-            '        self.minio_service = await self._track_async("minio", self.settings.ENABLE_MINIO, lambda: create_minio_service(self.settings))'
-        )
+        startup_lines += [
+            "        self.minio_service = await self._track_async(",
+            '            "minio", self.settings.ENABLE_MINIO, lambda: create_minio_service(self.settings)',
+            "        )",
+        ]
     if include_vectordb:
-        startup_lines.append(
-            '        self.vector_db_service = await self._track_async("vector_db", self.settings.ENABLE_VECTOR_DB, lambda: create_vector_db_service(self.settings))'
-        )
+        startup_lines += [
+            "        self.vector_db_service = await self._track_async(",
+            '            "vector_db", self.settings.ENABLE_VECTOR_DB, lambda: create_vector_db_service(self.settings)',
+            "        )",
+        ]
     if include_consul:
-        startup_lines.append(
-            '        self.consul_service = await self._track_async("consul", self.settings.ENABLE_CONSUL, lambda: create_consul_service(self.settings))'
-        )
+        startup_lines += [
+            "        self.consul_service = await self._track_async(",
+            '            "consul", self.settings.ENABLE_CONSUL, lambda: create_consul_service(self.settings)',
+            "        )",
+        ]
 
     shutdown_lines = []
     if include_vectordb:
@@ -2803,6 +2900,23 @@ def _render_container(
         summary_lines.append('            "vector_db": self.vector_db_service is not None,')
     if include_consul:
         summary_lines.append('            "consul": self.consul_service is not None,')
+    if include_ai:
+        summary_lines.append('            "ai": self.assistant_agent is not None,')
+
+    assistant_method = [
+        "    def _create_assistant_agent(self):",
+        '        """Build the AI agent; a misconfiguration is recorded, never fatal."""',
+        "        if not self.settings.ENABLE_AI:",
+        "            return None",
+        "        try:",
+        "            agent = create_assistant_agent(self.settings, self.sample_item_repository)",
+        '            self.health_tracker.set_healthy("ai")',
+        "            return agent",
+        "        except Exception as exc:",
+        '            self.health_tracker.set_unhealthy("ai", str(exc))',
+        "            return None",
+        "",
+    ] if include_ai else []
 
     lines = [
         '"""Service container: builds services and the CQRS mediator.',
@@ -2849,6 +2963,7 @@ def _render_container(
         "            self.health_tracker.set_unhealthy(component, str(exc))",
         "            return None",
         "",
+        *assistant_method,
         "    def integration_summary(self) -> dict:",
         '        """Which optional integrations are currently connected."""',
         "        return {",
@@ -2932,13 +3047,12 @@ def _render_seeders(include_auth: bool) -> str:
         """
 
         from uuid import uuid4
-
-        from corewishlib.utils import utc_now_naive
     ''')
     if include_auth:
         return header + dedent('''\
 
             from corewishlib.auth import PasswordHasher
+            from corewishlib.utils import utc_now_naive
 
             from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
             from __PACKAGE_NAME__.infrastructure.database.models.user_model import UserModel
@@ -2991,6 +3105,8 @@ def _render_seeders(include_auth: bool) -> str:
                 ])
         ''')
     return header + dedent('''\
+
+        from corewishlib.utils import utc_now_naive
 
         from __PACKAGE_NAME__.infrastructure.database.models.sample_item_model import SampleItemModel
 
@@ -3447,7 +3563,7 @@ _MANAGE_DB_SCRIPT = dedent('''\
 # Tests
 # ---------------------------------------------------------------------------
 
-def _render_conftest(include_persistence: bool) -> str:
+def _render_conftest(include_persistence: bool, include_ai: bool = False) -> str:
     """Pytest fixtures: isolated client, throwaway DB, integrations forced off."""
     if include_persistence:
         return dedent('''\
@@ -3472,7 +3588,7 @@ def _render_conftest(include_persistence: bool) -> str:
             # Force optional integrations off so tests never reach real infrastructure.
             for _flag in (
                 "ENABLE_REDIS", "ENABLE_RABBITMQ", "ENABLE_MINIO", "ENABLE_VECTOR_DB",
-                "ENABLE_CONSUL", "ENABLE_OPENSEARCH", "ENABLE_TRACING",
+                "ENABLE_CONSUL", "ENABLE_OPENSEARCH", "ENABLE_TRACING", "ENABLE_AI",
             ):
                 os.environ[_flag] = "false"
 
@@ -3514,7 +3630,7 @@ def _render_conftest(include_persistence: bool) -> str:
         # Force optional integrations off so tests never reach real infrastructure.
         for _flag in (
             "ENABLE_REDIS", "ENABLE_RABBITMQ", "ENABLE_MINIO", "ENABLE_VECTOR_DB",
-            "ENABLE_CONSUL", "ENABLE_OPENSEARCH", "ENABLE_TRACING",
+            "ENABLE_CONSUL", "ENABLE_OPENSEARCH", "ENABLE_TRACING", "ENABLE_AI",
         ):
             os.environ[_flag] = "false"
 
@@ -3840,6 +3956,256 @@ _DEVCONTAINER_DOCKERFILE = dedent('''\
 # Assembly
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# AI assistant feature slice (opt-in via --ai)
+# ---------------------------------------------------------------------------
+
+_ASSISTANT_DTO = dedent('''\
+    """Assistant feature DTOs (the HTTP request/response shapes)."""
+
+    from pydantic import BaseModel, Field
+
+
+    class AskAssistantDTO(BaseModel):
+        """Request body for POST /assistant/ask."""
+
+        question: str = Field(min_length=1, max_length=4000)
+
+
+    class AssistantAnswerDTO(BaseModel):
+        """What the assistant answered, plus a small audit trail."""
+
+        answer: str
+        # Names of the tools the agent called while answering.
+        tools_used: list[str] = []
+        # False when the model stopped early (token limit, refusal, tool-loop limit).
+        completed: bool = True
+''')
+
+
+_ASSISTANT_TOOLS = dedent('''\
+    """Tools the assistant agent may call (LLM "function calling").
+
+    Each @tool function is described to the model through its signature and
+    docstring; the model decides when to call it and the agent runs it.
+    .NET analogy: Semantic Kernel plugin functions ([KernelFunction]).
+
+    Guidelines:
+      - The docstring is the model's only documentation: say what the tool
+        returns and when to use it.
+      - Tools are application code: they go through the same repository ports
+        as every other use case, never around them.
+      - Expose read-only tools first. Before adding a tool that changes data,
+        decide who is allowed to trigger it and check that inside the tool.
+    """
+
+    from corewishlib.ai import Tool, ToolError, tool
+
+    from __PACKAGE_NAME__.application.sample_item.dto import to_sample_item_dto
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+
+    def build_assistant_tools(sample_items: SampleItemRepository) -> list[Tool]:
+        """Create the assistant's tool set, bound to the repositories it needs."""
+
+        @tool
+        async def list_sample_items() -> list[dict]:
+            """List every sample item with its id, name, description and tags.
+
+            Use this to answer questions about which items exist or to find an item's id.
+            """
+            return [to_sample_item_dto(item).model_dump(mode="json") for item in await sample_items.list_all()]
+
+        @tool
+        async def get_sample_item(item_id: str) -> dict:
+            """Fetch one sample item by its id.
+
+            Args:
+                item_id: The item's id, exactly as returned by list_sample_items.
+            """
+            item = await sample_items.get_by_id(item_id)
+            if item is None:
+                # ToolError text is sent back to the model so it can correct itself.
+                raise ToolError(f"No sample item has the id {item_id!r}")
+            return to_sample_item_dto(item).model_dump(mode="json")
+
+        return [list_sample_items, get_sample_item]
+''')
+
+
+_ASK_ASSISTANT_COMMAND = dedent('''\
+    """Ask-assistant use case: answer a question with the tool-calling agent."""
+
+    from dataclasses import dataclass
+
+    from loguru import logger
+
+    from corewishlib.ai import Agent
+    from corewishlib.cqrs import Command
+    from corewishlib.exceptions import ServiceUnavailableException
+    from corewishlib.validation import Validator
+
+    from __PACKAGE_NAME__.application.assistant.dto import AssistantAnswerDTO
+
+
+    @dataclass(slots=True)
+    class AskAssistantCommand(Command):
+        question: str
+
+
+    class AskAssistantCommandValidator(Validator):
+        """Discovered automatically (naming convention), like every other validator."""
+
+        def __init__(self):
+            super().__init__()
+            self.rule_for("question", lambda c: c.question).not_empty().max_length(4000)
+
+
+    class AskAssistantHandler:
+        def __init__(self, agent: Agent):
+            # The container injects None while ENABLE_AI=false (or when the
+            # provider could not be configured) - handled in handle().
+            self._agent = agent
+
+        async def handle(self, command: AskAssistantCommand) -> AssistantAnswerDTO:
+            """Run the agent loop: the model may call tools before it answers."""
+            if self._agent is None:
+                raise ServiceUnavailableException("The AI assistant is not enabled")
+            try:
+                result = await self._agent.run(command.question)
+            except Exception as exc:
+                # Provider outage, bad credentials, rate limit... -> 503, details in the log only.
+                logger.exception(f"AI provider request failed: {exc}")
+                raise ServiceUnavailableException("The AI assistant is temporarily unavailable") from exc
+            return AssistantAnswerDTO(
+                answer=result.output,
+                tools_used=[execution.name for execution in result.tool_executions],
+                completed=result.completed,
+            )
+''')
+
+
+_INTEGRATION_ASSISTANT_AGENT = dedent('''\
+    """AI assistant bootstrap: chooses the model provider and builds the agent.
+
+    The rest of the application only sees `corewishlib.ai.Agent`; switching
+    between Claude and an OpenAI-compatible server is a settings change.
+    """
+
+    from corewishlib.ai import Agent, AnthropicChatModel, OpenAIChatModel
+
+    from __PACKAGE_NAME__.application.assistant.tools import build_assistant_tools
+    from __PACKAGE_NAME__.domain.repositories.sample_item_repository import SampleItemRepository
+
+    SYSTEM_PROMPT = (
+        "You are the assistant of the __SERVICE_NAME__ service. "
+        "Answer questions about its sample items. Use the available tools to look data up "
+        "instead of guessing, and say so plainly when the data does not contain the answer."
+    )
+
+
+    def create_assistant_agent(settings, sample_items: SampleItemRepository) -> Agent:
+        """Build the tool-calling agent from settings (see the AI_* variables in .env)."""
+        if settings.AI_PROVIDER == "openai":
+            # OpenAI, or any OpenAI-compatible endpoint (vLLM, Ollama, a gateway) via AI_BASE_URL.
+            model = OpenAIChatModel(
+                settings.AI_MODEL,
+                api_key=settings.AI_API_KEY or None,
+                base_url=settings.AI_BASE_URL or None,
+            )
+        else:
+            # Claude. With an empty AI_API_KEY the SDK reads ANTHROPIC_API_KEY itself.
+            model = AnthropicChatModel(settings.AI_MODEL, api_key=settings.AI_API_KEY or None)
+
+        return Agent(
+            model=model,
+            tools=build_assistant_tools(sample_items),
+            system_prompt=SYSTEM_PROMPT,
+            max_iterations=settings.AI_MAX_ITERATIONS,
+            name="assistant",
+        )
+''')
+
+
+def _render_route_ask_assistant(include_auth: bool) -> str:
+    """POST /assistant/ask route file; guarded when auth is enabled."""
+    lines = [
+        '"""POST /assistant/ask - ask the AI assistant a question."""',
+        "",
+        "from fastapi import APIRouter, Request",
+        "",
+        "from corewishlib.responses import success_response",
+        "",
+    ]
+    if include_auth:
+        lines.append("from __PACKAGE_NAME__.api.dependencies.authorization import authorized")
+    lines += [
+        "from __PACKAGE_NAME__.application.assistant.commands.ask_assistant import AskAssistantCommand",
+        "from __PACKAGE_NAME__.application.assistant.dto import AskAssistantDTO",
+        "",
+        'router = APIRouter(prefix="/assistant", tags=["assistant"])',
+        "",
+        "",
+        '@router.post("/ask", dependencies=[authorized()])' if include_auth else '@router.post("/ask")',
+        "async def ask_assistant(payload: AskAssistantDTO, request: Request):",
+        '    """Answer a question; the agent may call application tools on the way."""',
+        "    command = AskAssistantCommand(question=payload.question)",
+        "    answer = await request.app.state.container.mediator.send(command)",
+        '    return success_response(message="Assistant answered", data=answer.model_dump())',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _render_test_assistant(include_auth: bool) -> str:
+    """Assistant tests: scripted model (no network) + the disabled-endpoint contract."""
+    if include_auth:
+        http_test = dedent('''\
+            def test_endpoint_requires_authentication(client):
+                response = client.post("/api/v1/assistant/ask", json={"question": "hi"})
+                assert response.status_code == 401
+        ''')
+    else:
+        http_test = dedent('''\
+            def test_endpoint_reports_unavailable_while_disabled(client):
+                # conftest forces ENABLE_AI=false, so no agent is configured.
+                response = client.post("/api/v1/assistant/ask", json={"question": "hi"})
+                assert response.status_code == 503
+        ''')
+    return dedent('''\
+        """Tests for the AI assistant use case.
+
+        No real model is called: ScriptedChatModel replays a fixed conversation,
+        so the test exercises the real tools, repository and handler.
+        """
+
+        import asyncio
+
+        from corewishlib.ai import Agent, ScriptedChatModel, ToolCall
+
+        from __PACKAGE_NAME__.application.assistant.commands.ask_assistant import AskAssistantCommand, AskAssistantHandler
+        from __PACKAGE_NAME__.application.assistant.tools import build_assistant_tools
+
+
+        def test_assistant_answers_using_tools(client):
+            repository = client.app.state.container.sample_item_repository
+            model = ScriptedChatModel([
+                ToolCall(id="call_1", name="list_sample_items"),   # turn 1: the model asks for data
+                "There are no surprises in the catalogue.",         # turn 2: its final answer
+            ])
+            handler = AskAssistantHandler(Agent(model, tools=build_assistant_tools(repository)))
+
+            answer = asyncio.run(handler.handle(AskAssistantCommand(question="What items exist?")))
+
+            assert answer.completed is True
+            assert answer.tools_used == ["list_sample_items"]
+            assert answer.answer == "There are no surprises in the catalogue."
+            # The tool result was sent back to the model before it answered.
+            assert model.calls[1][-1].role == "tool"
+
+
+    ''') + http_test
+
+
 def get_templates(
     include_docker: bool = False,
     include_devcontainer: bool = False,
@@ -3852,6 +4218,7 @@ def get_templates(
     include_consul: bool = True,
     include_opensearch: bool = True,
     include_tracing: bool = True,
+    include_ai: bool = False,
 ) -> dict:
     """Build the {relative_path: file_content} mapping for the selected features."""
     templates: dict = {}
@@ -3860,16 +4227,16 @@ def get_templates(
     templates[".gitignore"] = _GITIGNORE
     templates[".env.example"] = _render_env_example(
         include_persistence, include_auth, include_redis, include_rabbitmq,
-        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing, include_ai,
     )
     templates["README.md"] = _render_readme(
         include_persistence, include_auth, include_redis, include_rabbitmq,
         include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
-        include_docker, include_devcontainer,
+        include_docker, include_devcontainer, include_ai,
     )
     templates["pyproject.toml"] = _render_pyproject(
         include_persistence, include_auth, include_redis, include_rabbitmq,
-        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing, include_ai,
     )
     templates["main.py"] = _MAIN_PY
 
@@ -3923,7 +4290,7 @@ def get_templates(
     # --- Infrastructure: config, logging, container ------------------------
     templates["src/__PACKAGE_NAME__/infrastructure/config/settings.py"] = _render_settings(
         include_persistence, include_auth, include_redis, include_rabbitmq,
-        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing,
+        include_minio, include_vectordb, include_consul, include_opensearch, include_tracing, include_ai,
     )
     templates["src/__PACKAGE_NAME__/infrastructure/logging/setup.py"] = _render_logging_setup(include_opensearch)
     templates["src/__PACKAGE_NAME__/infrastructure/services/__init__.py"] = (
@@ -3932,11 +4299,11 @@ def get_templates(
     templates["src/__PACKAGE_NAME__/infrastructure/services/console_email_sender.py"] = _CONSOLE_EMAIL_SENDER
     templates["src/__PACKAGE_NAME__/infrastructure/bootstrap/container.py"] = _render_container(
         include_persistence, include_auth, include_redis, include_rabbitmq,
-        include_minio, include_vectordb, include_consul,
+        include_minio, include_vectordb, include_consul, include_ai,
     )
 
     # --- Tests --------------------------------------------------------------
-    templates["tests/conftest.py"] = _render_conftest(include_persistence)
+    templates["tests/conftest.py"] = _render_conftest(include_persistence, include_ai)
     templates["tests/test_system.py"] = _TEST_SYSTEM
     templates["tests/test_sample_items.py"] = _render_test_sample_items(include_auth)
 
@@ -4014,11 +4381,26 @@ def get_templates(
         integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/vectordb_client.py"] = _INTEGRATION_VECTORDB
     if include_consul:
         integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/consul_client.py"] = _INTEGRATION_CONSUL
+    if include_ai:
+        integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/assistant_agent.py"] = _INTEGRATION_ASSISTANT_AGENT
     if integration_templates:
         integration_templates["src/__PACKAGE_NAME__/infrastructure/integrations/__init__.py"] = (
             '"""External service integration bootstrap modules."""\n'
         )
     templates.update(integration_templates)
+
+    # --- AI assistant feature slice (opt-in: --ai) ----------------------------------
+    if include_ai:
+        templates.update({
+            "src/__PACKAGE_NAME__/api/routes/assistant/__init__.py": '"""AI assistant endpoints — one file per endpoint."""\n',
+            "src/__PACKAGE_NAME__/api/routes/assistant/ask.py": _render_route_ask_assistant(include_auth),
+            "src/__PACKAGE_NAME__/application/assistant/__init__.py": '"""Assistant feature slice: DTOs, agent tools and the ask command."""\n',
+            "src/__PACKAGE_NAME__/application/assistant/commands/__init__.py": '"""Assistant commands."""\n',
+            "src/__PACKAGE_NAME__/application/assistant/dto.py": _ASSISTANT_DTO,
+            "src/__PACKAGE_NAME__/application/assistant/tools.py": _ASSISTANT_TOOLS,
+            "src/__PACKAGE_NAME__/application/assistant/commands/ask_assistant.py": _ASK_ASSISTANT_COMMAND,
+            "tests/test_assistant.py": _render_test_assistant(include_auth),
+        })
 
     # --- Docker / devcontainer ----------------------------------------------------
     if include_docker:

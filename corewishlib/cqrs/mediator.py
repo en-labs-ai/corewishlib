@@ -297,7 +297,9 @@ def _find_validator(message_type: type, classes: list, module: Any):
     sibling_name = f"{module.__name__}_validator"
     try:
         sibling = importlib.import_module(sibling_name)
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        if exc.name != sibling_name:
+            raise  # the validator file exists but one of ITS imports is broken
         return None
     for _, cls in inspect.getmembers(sibling, inspect.isclass):
         if (

@@ -3,22 +3,37 @@ Global Exception Handling Middleware.
 Catches all exceptions and returns standardized JSON error responses.
 """
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse
-from fastapi import HTTPException
-from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
 import inspect
 import traceback
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from loguru import logger
+from pydantic import ValidationError
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
 
 from corewishlib.exceptions import CommonException
+from corewishlib.middlewares.request_id import get_request_id
 
 
 class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
     """
     Global exception handler - catches everything, returns structured JSON.
+
+    Response body::
+
+        {"success": false, "error_code": 404, "message": "...", "detail": "...",
+         "path": "...", "timestamp": "...", "request_id": "...", "errors": [...]}
+
+    ``request_id`` is present when ``RequestIDMiddleware`` is installed, and
+    ``errors`` when the exception carries structured details (e.g. one entry
+    per invalid field from ``ValidationException``).
+
+    Unexpected exceptions (HTTP 500) are logged with their traceback; the
+    response only exposes the message and traceback when ``debug=True``.
 
     Args:
         app: ASGI application.
@@ -46,7 +61,12 @@ class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
     def _handle(self, exc: Exception, path: str) -> JSONResponse:
         # CommonException hierarchy
         if isinstance(exc, CommonException):
-            return self._response(exc.status_code, exc.detail, exc.detail, path)
+            if exc.status_code >= 500:
+                logger.error(f"{type(exc).__name__} on {path}: {exc.detail}")
+            return self._response(
+                exc.status_code, exc.detail, exc.detail, path,
+                error_code=exc.error_code, errors=getattr(exc, "errors", None),
+            )
 
         mapping = {
             HTTPException: lambda e: (e.status_code, "HTTP error", e.detail),
@@ -63,20 +83,32 @@ class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
         for exc_type, extractor in mapping.items():
             if isinstance(exc, exc_type):
                 code, msg, detail = extractor(exc)
+                # These built-ins often signal a bug rather than bad input, so
+                # keep the traceback in the logs even though the client gets a 4xx.
+                logger.opt(exception=exc).warning(f"{type(exc).__name__} on {path} -> HTTP {code}")
                 return self._response(code, msg, detail, path)
 
+        logger.opt(exception=exc).error(f"Unhandled {type(exc).__name__} on {path}")
         return self._response(
             500, "Internal Server Error",
             str(exc) if self.debug else "An unexpected error occurred",
-            path, tb=traceback.format_exc() if self.debug else None,
+            path, tb="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)) if self.debug else None,
         )
 
-    def _response(self, status: int, message: str, detail: str, path: str, tb: Optional[str] = None) -> JSONResponse:
+    def _response(
+        self, status: int, message: str, detail: Any, path: str,
+        tb: Optional[str] = None, error_code: Optional[int] = None, errors: Optional[list] = None,
+    ) -> JSONResponse:
         body: Dict[str, Any] = {
-            "success": False, "error_code": status, "message": message,
+            "success": False, "error_code": error_code or status, "message": message,
             "detail": detail, "path": path,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        request_id = get_request_id()
+        if request_id:
+            body["request_id"] = request_id
+        if errors:
+            body["errors"] = errors
         if tb:
             body["traceback"] = tb
         return JSONResponse(status_code=status, content=body)

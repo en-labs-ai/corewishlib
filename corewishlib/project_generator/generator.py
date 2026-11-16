@@ -41,6 +41,7 @@ def generate_project(
     include_consul: bool = True,
     include_opensearch: bool = True,
     include_tracing: bool = True,
+    include_ai: bool = False,
 ) -> Path:
     package_name = _to_package_name(project_name)
     output_dir = Path(output_dir).expanduser().resolve()
@@ -71,6 +72,7 @@ def generate_project(
         include_consul=include_consul,
         include_opensearch=include_opensearch,
         include_tracing=include_tracing,
+        include_ai=include_ai,
     ).items():
         rendered_content = _render_template(template_content, project_name, package_name, template_variant)
         destination = target_dir / _render_template(relative_path, project_name, package_name, template_variant)

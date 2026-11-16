@@ -3,7 +3,10 @@ Redis Pub/Sub manager with auto-reconnection.
 
 Usage:
     manager = RedisPubSubManager(redis_client=client, channels=["events:*"], handler=handle, use_patterns=True)
-    await manager.run()
+    task = asyncio.create_task(manager.run())
+    ...
+    manager.stop()      # graceful shutdown
+    await task
 """
 
 import asyncio
@@ -19,7 +22,22 @@ except ImportError:
 
 
 class RedisPubSubManager:
-    """Manages Redis Pub/Sub subscriptions with resilience."""
+    """Manages Redis Pub/Sub subscriptions with resilience.
+
+    Args:
+        redis_client: ``redis.asyncio.Redis`` client.
+        channels: Channel names (or patterns when ``use_patterns=True``).
+        handler: ``async def handler(message)`` called for every message.
+            Handler errors are logged and never stop the subscription.
+        use_patterns: Subscribe with PSUBSCRIBE instead of SUBSCRIBE.
+        project_name: Label used in log lines.
+        reconnect_fn: Optional ``async def () -> client`` used to obtain a fresh
+            client after a connection failure (e.g. Sentinel failover).
+        max_retries: Consecutive failed connection attempts before giving up.
+        health_check_interval: Seconds between PINGs while the channel is idle.
+        message_timeout: Deprecated, kept for compatibility (the periodic PING
+            already detects a dead connection).
+    """
 
     def __init__(
         self, redis_client, channels, handler,
@@ -36,47 +54,42 @@ class RedisPubSubManager:
         self.max_retries = max_retries
         self.health_check_interval = health_check_interval
         self.message_timeout = message_timeout
+        self._stopping = False
+
+    def stop(self) -> None:
+        """Ask ``run()`` to return after the current poll (within about a second)."""
+        self._stopping = True
 
     async def _reader(self, pubsub):
-        last_message_time = time.time()
-        last_health_check = time.time()
+        last_health_check = time.monotonic()
 
-        while True:
-            try:
-                message = await asyncio.wait_for(
-                    pubsub.get_message(ignore_subscribe_messages=True), timeout=10.0,
-                )
-                current_time = time.time()
+        while not self._stopping:
+            # timeout=1.0 makes Redis wait for a message instead of returning
+            # immediately, so an idle channel does not spin the event loop.
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
 
-                if message is not None:
-                    last_message_time = current_time
-                    try:
-                        await self.handler(message)
-                    except Exception as e:
-                        logger.exception(f"Handler error in {self.project_name}: {e}")
-                else:
-                    if current_time - last_health_check >= self.health_check_interval:
-                        last_health_check = current_time
-                        await self.redis_client.ping()
-
-                    if current_time - last_message_time > self.message_timeout:
-                        await self.redis_client.ping()
-                        last_message_time = current_time
-
-            except asyncio.TimeoutError:
+            if message is not None:
+                try:
+                    await self.handler(message)
+                except Exception as e:
+                    logger.exception(f"Handler error in {self.project_name}: {e}")
                 continue
-            finally:
-                await asyncio.sleep(0.01)
+
+            now = time.monotonic()
+            if now - last_health_check >= self.health_check_interval:
+                last_health_check = now
+                await self.redis_client.ping()  # raises on a dead connection -> reconnect
 
     async def run(self):
-        """Start the subscription loop. Blocks indefinitely, reconnecting on failure."""
+        """Start the subscription loop. Runs until ``stop()``, reconnecting on failure."""
         if not REDIS_AVAILABLE:
-            raise ImportError("redis is not installed")
+            raise ImportError("redis is not installed. Install with: pip install corewishlib[redis]")
 
+        self._stopping = False
         retry_count = 0
         base_delay = 1
 
-        while retry_count < self.max_retries:
+        while not self._stopping:
             try:
                 await self.redis_client.ping()
 
@@ -90,17 +103,23 @@ class RedisPubSubManager:
                     retry_count = 0
                     await self._reader(pubsub)
 
-            except Exception:
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
                 retry_count += 1
-                delay = base_delay * (2 ** min(retry_count - 1, 5))
-                logger.error(f"Redis connection lost for {self.project_name}. Retry {retry_count}/{self.max_retries} in {delay}s...")
-
-                if retry_count < self.max_retries:
-                    await asyncio.sleep(delay)
-                    if self.reconnect_fn:
-                        try:
-                            self.redis_client = await self.reconnect_fn()
-                        except Exception as re_err:
-                            logger.exception(f"Reconnect failed: {re_err}")
-                else:
+                if retry_count >= self.max_retries:
+                    logger.error(f"Redis subscription for {self.project_name} failed {retry_count} times — giving up")
                     raise
+                delay = base_delay * (2 ** min(retry_count - 1, 5))
+                logger.error(
+                    f"Redis connection lost for {self.project_name} ({exc}). "
+                    f"Retry {retry_count}/{self.max_retries} in {delay}s..."
+                )
+                await asyncio.sleep(delay)
+                if self.reconnect_fn:
+                    try:
+                        self.redis_client = await self.reconnect_fn()
+                    except Exception as re_err:
+                        logger.exception(f"Reconnect failed: {re_err}")
+
+        logger.info(f"Redis subscription for {self.project_name} stopped")

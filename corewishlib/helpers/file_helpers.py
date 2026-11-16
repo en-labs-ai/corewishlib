@@ -56,7 +56,8 @@ def cleanup_old_files(
             continue
 
         try:
-            file_age = time.time() - os.path.getctime(filepath)
+            # mtime, not ctime: ctime means "creation" on Windows but "metadata change" on Unix.
+            file_age = time.time() - os.path.getmtime(filepath)
             if file_age > max_age_seconds:
                 os.remove(filepath)
                 removed += 1

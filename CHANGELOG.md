@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.4.0
+## 4.0.0
 
 A hardening and modernization release: bug fixes across the library, async database support, real resilience policies, a test suite, and a new `corewishlib.ai` module for tool calling and agents. Everything is additive unless listed under **Behavior changes**.
 
